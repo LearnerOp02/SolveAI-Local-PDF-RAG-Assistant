@@ -47,6 +47,28 @@ The Gradio interface contains three sections:
 - Validate application configuration.
 - Handle invalid questions and retrieval errors.
 
+## Application Screenshots
+
+### 1. Upload Documents
+
+Upload PDF files, process documents and view the knowledge base.
+
+![SolveAI Upload Documents](docs/screenshots/upload-documents.png)
+
+### 2. Chat with Documents
+
+Ask questions about indexed PDFs and receive answers with supporting citations.
+
+![SolveAI Chat with Documents](docs/screenshots/chat-with-documents.png)
+
+### 3. Manage Documents
+
+View indexed documents, refresh the knowledge base and delete documents.
+
+![SolveAI Manage Documents](docs/screenshots/manage-documents.png)
+
+---
+
 ## Technology Stack
 
 | Component | Technology |
