@@ -1,0 +1,50 @@
+# Python virtual environments
+venv/
+.venv/
+env/
+
+# Python cache and compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# ChromaDB database
+database/chroma_db/
+
+# Uploaded documents
+data/documents/
+
+# Coverage reports
+.coverage
+.coverage.*
+htmlcov/
+
+# Testing and development caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Gradio cache
+.gradio/
+
+# macOS files
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# IDE settings
+.idea/
+
+# Backup files
+*.backup
+*_backup*.py
+# Local IDE settings
+.vscode/
+
+# Generated modernization tooling
+.github/modernize/

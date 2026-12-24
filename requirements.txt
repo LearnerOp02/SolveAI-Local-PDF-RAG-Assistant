@@ -1,0 +1,10 @@
+# Core application
+gradio==4.44.1
+chromadb==1.5.9
+ollama==0.6.5
+pypdf==6.21.4
+python-dotenv==1.2.1
+
+# Compatibility pins
+huggingface_hub==0.36.2
+pydantic==2.10.6
