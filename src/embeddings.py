@@ -4,6 +4,10 @@ import ollama
 from config import EMBEDDING_MODEL
 
 
+# Number of document chunks sent to Ollama per request.
+EMBEDDING_BATCH_SIZE = 8
+
+
 def _handle_ollama_error(error):
     """Convert common Ollama errors into readable messages."""
 
@@ -29,7 +33,9 @@ def _handle_ollama_error(error):
 
 def generate_embeddings(texts):
     """
-    Generate embeddings for document chunks.
+    Generate document embeddings in small batches.
+
+    Batching reduces the size of individual Ollama requests.
     """
 
     if not isinstance(texts, list):
@@ -51,20 +57,35 @@ def generate_embeddings(texts):
         for text in texts
     ]
 
+    all_embeddings = []
+
     try:
-        response = ollama.embed(
-            model=EMBEDDING_MODEL,
-            input=prepared_texts
-        )
+        for start in range(0, len(prepared_texts), EMBEDDING_BATCH_SIZE):
 
-        embeddings = response.get("embeddings", [])
+            batch = prepared_texts[
+                start:start + EMBEDDING_BATCH_SIZE
+            ]
 
-        if len(embeddings) != len(texts):
-            raise RuntimeError(
-                "Ollama returned an unexpected number of embeddings."
+            response = ollama.embed(
+                model=EMBEDDING_MODEL,
+                input=batch
             )
 
-        return embeddings
+            embeddings = response.get("embeddings", [])
+
+            if len(embeddings) != len(batch):
+                raise RuntimeError(
+                    "Ollama returned an unexpected number of embeddings."
+                )
+
+            all_embeddings.extend(embeddings)
+
+        if len(all_embeddings) != len(texts):
+            raise RuntimeError(
+                "Total embedding count does not match input count."
+            )
+
+        return all_embeddings
 
     except Exception as error:
         raise RuntimeError(

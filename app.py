@@ -267,6 +267,24 @@ def refresh_documents():
     )
 
 
+def refresh_all_documents():
+    """Load the latest database information when the page opens."""
+
+    database_status = get_database_status()
+    document_list = get_document_list()
+
+    return (
+        database_status,
+        document_list,
+        document_list,
+        database_status,
+        gr.update(
+            choices=get_document_choices(),
+            value=None
+        )
+    )
+
+
 # ============================================================
 # PDF UPLOAD AND PROCESSING
 # ============================================================
@@ -362,8 +380,9 @@ def process_documents(files):
 # DOCUMENT DELETION
 # ============================================================
 
+
 def delete_document(document_id):
-    """Delete only the selected document."""
+    """Delete only the selected document and refresh both tabs."""
 
     try:
         if not document_id:
@@ -389,37 +408,32 @@ def delete_document(document_id):
         )
 
         if deleted_count == 0:
-
             status = f"No stored chunks found for **{source}**."
-
         else:
-
             status = (
                 f"Successfully deleted **{source}**\n\n"
                 f"- Deleted chunks: {deleted_count}\n"
                 f"- Document ID: `{document_id[:16]}`"
             )
 
-        return (
-            status,
-            get_document_list(),
-            get_database_status(),
-            gr.update(
-                choices=get_document_choices(),
-                value=None
-            )
-        )
-
     except Exception as error:
-
         print(f"Document deletion error: {error}")
-
-        return (
-            f"**Deletion failed:** {get_user_error_message(error)}",
-            get_document_list(),
-            get_database_status(),
-            gr.update(choices=get_document_choices())
+        status = (
+            f"**Deletion failed:** {get_user_error_message(error)}"
         )
+
+    # Refresh both tabs using the current database contents.
+    return (
+        status,
+        get_document_list(),
+        get_database_status(),
+        gr.update(
+            choices=get_document_choices(),
+            value=None
+        ),
+        get_database_status(),
+        get_document_list()
+    )
 
 
 def delete_and_refresh(document_id):
@@ -877,9 +891,26 @@ with gr.Blocks(
             delete_status,
             manage_document_list,
             manage_database_status,
+            document_dropdown,
+            database_status,
+            document_list_upload
+        ]
+    )
+
+
+    # Refresh database information whenever the browser page loads.
+    demo.load(
+        fn=refresh_all_documents,
+        inputs=[],
+        outputs=[
+            database_status,
+            document_list_upload,
+            manage_document_list,
+            manage_database_status,
             document_dropdown
         ]
     )
+
 
 
 # ============================================================

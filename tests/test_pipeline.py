@@ -252,6 +252,49 @@ class TestEmbeddings(unittest.TestCase):
             input=["search_document: SolveAI test document"]
         )
 
+
+    @patch("src.embeddings.ollama.embed")
+    def test_generate_embeddings_in_batches(self, mock_embed):
+        """More than 8 chunks should be processed in separate batches."""
+
+        mock_embed.side_effect = [
+            {
+                "embeddings": [[float(i)] for i in range(8)]
+            },
+            {
+                "embeddings": [[8.0], [9.0]]
+            }
+        ]
+
+        texts = [f"Document chunk {i}" for i in range(10)]
+
+        result = generate_embeddings(texts)
+
+        self.assertEqual(len(result), 10)
+        self.assertEqual(
+            result,
+            [[float(i)] for i in range(10)]
+        )
+
+        self.assertEqual(mock_embed.call_count, 2)
+
+        first_batch = mock_embed.call_args_list[0].kwargs["input"]
+        second_batch = mock_embed.call_args_list[1].kwargs["input"]
+
+        self.assertEqual(len(first_batch), 8)
+        self.assertEqual(len(second_batch), 2)
+
+        self.assertEqual(
+            first_batch[0],
+            "search_document: Document chunk 0"
+        )
+
+        self.assertEqual(
+            second_batch[-1],
+            "search_document: Document chunk 9"
+        )
+
+
     def test_empty_document_list(self):
         """An empty list should return an empty list."""
 
