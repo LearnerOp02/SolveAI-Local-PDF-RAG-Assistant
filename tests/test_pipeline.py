@@ -662,6 +662,92 @@ class TestRAGPipeline(unittest.TestCase):
         self.pipeline.vector_store = MagicMock()
 
     # --------------------------------------------------
+    # Answer verification
+    # --------------------------------------------------
+
+    @patch("src.rag_pipeline.ollama.chat")
+    def test_verification_returns_valid_answer(self, mock_chat):
+        """A valid verification response should be returned."""
+
+        original_answer = "The document describes machine learning [C1]."
+
+        mock_chat.return_value = {
+            "message": {
+                "content": original_answer
+            }
+        }
+
+        result = self.pipeline._verify_generated_answer(
+            question="What does the document describe?",
+            generated_answer=original_answer,
+            context="[Citation C1]\nMachine learning is described.",
+            valid_citation_ids={"C1"}
+        )
+
+        self.assertEqual(result, original_answer)
+        mock_chat.assert_called_once()
+
+    @patch("src.rag_pipeline.ollama.chat")
+    def test_verification_returns_corrected_answer(self, mock_chat):
+        """A corrected verification response should be returned."""
+
+        original_answer = "The document describes deep learning [C1]."
+        corrected_answer = "The document describes machine learning [C1]."
+
+        mock_chat.return_value = {
+            "message": {
+                "content": corrected_answer
+            }
+        }
+
+        result = self.pipeline._verify_generated_answer(
+            question="What does the document describe?",
+            generated_answer=original_answer,
+            context="[Citation C1]\nMachine learning is described.",
+            valid_citation_ids={"C1"}
+        )
+
+        self.assertEqual(result, corrected_answer)
+
+    @patch("src.rag_pipeline.ollama.chat")
+    def test_verification_empty_response_fallback(self, mock_chat):
+        """An empty verification response should preserve the original."""
+
+        original_answer = "Machine learning is discussed [C1]."
+
+        mock_chat.return_value = {
+            "message": {
+                "content": "   "
+            }
+        }
+
+        result = self.pipeline._verify_generated_answer(
+            question="What is discussed?",
+            generated_answer=original_answer,
+            context="[Citation C1]\nMachine learning.",
+            valid_citation_ids={"C1"}
+        )
+
+        self.assertEqual(result, original_answer)
+
+    @patch("src.rag_pipeline.ollama.chat")
+    def test_verification_exception_fallback(self, mock_chat):
+        """An Ollama error should preserve the original answer."""
+
+        original_answer = "Machine learning is discussed [C1]."
+
+        mock_chat.side_effect = Exception("Ollama unavailable")
+
+        result = self.pipeline._verify_generated_answer(
+            question="What is discussed?",
+            generated_answer=original_answer,
+            context="[Citation C1]\nMachine learning.",
+            valid_citation_ids={"C1"}
+        )
+
+        self.assertEqual(result, original_answer)
+
+    # --------------------------------------------------
     # Document identification
     # --------------------------------------------------
 
@@ -779,6 +865,113 @@ class TestRAGPipeline(unittest.TestCase):
     # Query rewriting
     # --------------------------------------------------
 
+    def test_prepare_chat_history_keeps_latest_six_valid_messages(self):
+        history = [
+            {
+                "role": "user",
+                "content": f"Message {i}"
+            }
+            for i in range(8)
+        ]
+
+        result = self.pipeline._prepare_chat_history(history)
+
+        self.assertEqual(len(result), 6)
+        self.assertEqual(result[0]["content"], "Message 2")
+        self.assertEqual(result[-1]["content"], "Message 7")
+
+    def test_prepare_chat_history_ignores_invalid_messages(self):
+        history = [
+            {"role": "user", "content": "Valid message"},
+            {"role": "system", "content": "Invalid role"},
+            {"role": "assistant", "content": ""},
+            {"role": "user", "content": None},
+            "Invalid message",
+            {"role": "assistant", "content": "Another valid message"}
+        ]
+
+        result = self.pipeline._prepare_chat_history(history)
+
+        self.assertEqual(
+            result,
+            [
+                {"role": "user", "content": "Valid message"},
+                {"role": "assistant", "content": "Another valid message"}
+            ]
+        )
+
+    def test_prepare_chat_history_limits_message_length(self):
+        history = [
+            {
+                "role": "user",
+                "content": "A" * 1500
+            }
+        ]
+
+        result = self.pipeline._prepare_chat_history(history)
+
+        self.assertEqual(len(result[0]["content"]), 1000)
+
+    def test_prepare_chat_history_filters_before_applying_limit(self):
+        history = [
+            {"role": "user", "content": f"Valid {i}"}
+            for i in range(6)
+        ]
+
+        history.extend([
+            {"role": "system", "content": "Invalid message"},
+            {"role": "system", "content": "Another invalid entry"}
+        ])
+
+        result = self.pipeline._prepare_chat_history(history)
+
+        self.assertEqual(len(result), 6)
+        self.assertEqual(result[0]["content"], "Valid 0")
+        self.assertEqual(result[-1]["content"], "Valid 5")
+
+    def test_prepare_chat_history_supports_custom_message_limit(self):
+        history = [
+            {"role": "user", "content": f"Message {i}"}
+            for i in range(35)
+        ]
+
+        result = self.pipeline._prepare_chat_history(
+            history,
+            max_messages=30
+        )
+
+        self.assertEqual(len(result), 30)
+        self.assertEqual(result[0]["content"], "Message 5")
+        self.assertEqual(result[-1]["content"], "Message 34")
+
+    def test_prepare_chat_history_supports_all_valid_messages(self):
+        history = [
+            {"role": "user", "content": f"Message {i}"}
+            for i in range(10)
+        ]
+
+        result = self.pipeline._prepare_chat_history(
+            history,
+            max_messages=None
+        )
+
+        self.assertEqual(len(result), 10)
+        self.assertEqual(result[0]["content"], "Message 0")
+
+    def test_prepare_chat_history_preserves_message_order(self):
+        history = [
+            {"role": "user", "content": "First question"},
+            {"role": "assistant", "content": "First answer"},
+            {"role": "user", "content": "Follow-up question"}
+        ]
+
+        result = self.pipeline._prepare_chat_history(history)
+
+        self.assertEqual(
+            [message["role"] for message in result],
+            ["user", "assistant", "user"]
+        )
+
     def test_rewrite_query_without_history(self):
         """Standalone questions should not need rewriting."""
 
@@ -820,6 +1013,169 @@ class TestRAGPipeline(unittest.TestCase):
             "Explain process synchronization."
         )
 
+    def test_rewrite_query_includes_older_user_context(self):
+        """Older user questions should remain available as background context."""
+
+        history = []
+
+        for index in range(8):
+            history.append({
+                "role": "user",
+                "content": f"Earlier topic {index}"
+            })
+            history.append({
+                "role": "assistant",
+                "content": f"Earlier response {index}"
+            })
+
+        with patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "Explain process synchronization."
+                }
+            }
+        ) as mock_chat:
+            result = self.pipeline.rewrite_query(
+                "Why is it important?",
+                history
+            )
+
+        prompt = mock_chat.call_args.kwargs["messages"][0]["content"]
+
+        self.assertEqual(
+            result,
+            "Explain process synchronization."
+        )
+
+        self.assertIn(
+            "Earlier topic 4",
+            prompt
+        )
+
+        self.assertIn(
+            "Earlier topic 7",
+            prompt
+        )
+
+        self.assertIn(
+            "Earlier topic 6",
+            prompt
+        )
+
+        self.assertIn(
+            "Earlier topic 7",
+            prompt
+        )
+
+        self.assertIn(
+            "Recent conversation history:",
+            prompt
+        )
+
+        self.assertIn(
+            "Earlier user questions (background context only):",
+            prompt
+        )
+
+    def test_rewrite_query_prompt_prioritizes_recent_context(self):
+        history = [
+            {"role": "user", "content": "Explain database indexing."},
+            {"role": "assistant", "content": "It improves data retrieval."},
+            {"role": "user", "content": "Explain process synchronization."},
+            {"role": "assistant", "content": "It coordinates processes."}
+        ]
+
+        with patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "Explain process synchronization."
+                }
+            }
+        ) as mock_chat:
+            self.pipeline.rewrite_query(
+                "Why is it important?",
+                history
+            )
+
+        prompt = mock_chat.call_args.kwargs["messages"][0]["content"]
+
+        self.assertIn("most recent relevant topic", prompt)
+        self.assertIn("Do not combine unrelated", prompt)
+
+    def test_rewrite_query_prompt_preserves_technical_context(self):
+        history = [
+            {"role": "user", "content": "Explain database indexing."}
+        ]
+
+        with patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "Explain database indexing."
+                }
+            }
+        ) as mock_chat:
+            self.pipeline.rewrite_query(
+                "How does it work?",
+                history
+            )
+
+        prompt = mock_chat.call_args.kwargs["messages"][0]["content"]
+
+        self.assertIn("technical names, entities", prompt)
+        self.assertIn("conditions, and constraints", prompt)
+
+    def test_rewrite_query_prompt_ignores_unrelated_old_topics(self):
+        history = [
+            {"role": "user", "content": "Explain database indexing."},
+            {"role": "assistant", "content": "It improves retrieval."},
+            {"role": "user", "content": "Explain process synchronization."},
+            {"role": "assistant", "content": "It coordinates processes."}
+        ]
+
+        with patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "Explain process synchronization."
+                }
+            }
+        ) as mock_chat:
+            self.pipeline.rewrite_query(
+                "Why is it important?",
+                history
+            )
+
+        prompt = mock_chat.call_args.kwargs["messages"][0]["content"]
+
+        self.assertIn("Ignore older topics", prompt)
+        self.assertIn("Never merge separate topics", prompt)
+
+    def test_rewrite_query_prompt_preserves_recent_references(self):
+        history = [
+            {"role": "user", "content": "Explain process synchronization."},
+            {"role": "assistant", "content": "It coordinates processes."}
+        ]
+
+        with patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "Explain process synchronization."
+                }
+            }
+        ) as mock_chat:
+            self.pipeline.rewrite_query(
+                "Why is it important?",
+                history
+            )
+
+        prompt = mock_chat.call_args.kwargs["messages"][0]["content"]
+
+        self.assertIn("explicit references in the latest messages", prompt)
+
     def test_rewrite_query_failure_fallback(self):
         """Failed rewriting should use the original question."""
 
@@ -835,6 +1191,266 @@ class TestRAGPipeline(unittest.TestCase):
             )
 
         self.assertEqual(result, question)
+
+    def test_clear_chat_resets_conversation(self):
+        from app import clear_chat
+
+        result = clear_chat()
+
+        self.assertEqual(result, ("", [], []))
+
+    @patch("src.rag_pipeline.ollama.chat")
+    def test_verification_prompt_includes_quality_evaluation(
+        self,
+        mock_chat
+    ):
+        mock_chat.return_value = {
+            "message": {
+                "content": "Verified answer [C1]"
+            }
+        }
+
+        self.pipeline._verify_generated_answer(
+            "What is Python?",
+            "Python is a programming language [C1].",
+            "Python is a programming language.",
+            {"C1"}
+        )
+
+        prompt = mock_chat.call_args.kwargs["messages"][1]["content"]
+
+        quality_dimensions = [
+            "RELEVANCE:",
+            "COMPLETENESS:",
+            "CITATION CORRECTNESS:",
+            "CONTEXT RELEVANCE:",
+            "HALLUCINATION PREVENTION:",
+            "OVERALL RESPONSE QUALITY:"
+        ]
+
+        for dimension in quality_dimensions:
+            self.assertIn(dimension, prompt)
+
+    def test_standalone_question_with_history_skips_rewriting(self):
+        """Standalone questions should skip rewriting even with history."""
+
+        question = "What is deadlock prevention?"
+
+        history = [
+            {
+                "role": "user",
+                "content": "Explain operating systems."
+            }
+        ]
+
+        with patch("src.rag_pipeline.ollama.chat") as mock_chat:
+            result = self.pipeline.rewrite_query(question, history)
+
+        self.assertEqual(result, question)
+        mock_chat.assert_not_called()
+
+    def test_follow_up_question_detection(self):
+        """Context-dependent questions should be identified."""
+
+        self.assertTrue(
+            self.pipeline._needs_query_rewriting("Why is it important?")
+        )
+
+        self.assertTrue(
+            self.pipeline._needs_query_rewriting("What about starvation?")
+        )
+
+        self.assertFalse(
+            self.pipeline._needs_query_rewriting(
+                "Define deadlock prevention in operating systems."
+            )
+        )
+
+    def test_rewrite_query_empty_response_fallback(self):
+        """An empty model response should preserve the original question."""
+
+        question = "Why is it important?"
+
+        with patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={"message": {"content": ""}}
+        ):
+            result = self.pipeline.rewrite_query(
+                question,
+                [{"role": "user", "content": "Explain synchronization."}]
+            )
+
+        self.assertEqual(result, question)
+
+    def test_find_uncited_sentences_detects_missing_citation_within_paragraph(self):
+        answer = (
+            "Python is a programming language. "
+            "It supports object-oriented programming [C1]."
+        )
+
+        result = self.pipeline._find_uncited_sentences(
+            answer,
+            {"C1"}
+        )
+
+        self.assertEqual(
+            result,
+            ["Python is a programming language."]
+        )
+
+    def test_find_uncited_sentences_detects_missing_citations(self):
+        answer = (
+            "Python is a programming language.\n"
+            "It supports object-oriented programming [C1]."
+        )
+
+        result = self.pipeline._find_uncited_sentences(
+            answer,
+            {"C1"}
+        )
+
+        self.assertEqual(
+            result,
+            ["Python is a programming language."]
+        )
+
+    def test_find_uncited_sentences_ignores_headings_and_blank_lines(self):
+        answer = (
+            "# Overview\n"
+            "\n"
+            "Python supports multiple programming paradigms [C1]."
+        )
+
+        result = self.pipeline._find_uncited_sentences(
+            answer,
+            {"C1"}
+        )
+
+        self.assertEqual(result, [])
+
+    def test_find_uncited_sentences_handles_empty_answers(self):
+        result = self.pipeline._find_uncited_sentences(
+            "",
+            {"C1"}
+        )
+
+        self.assertEqual(result, [])
+
+    def test_find_uncited_sentences_ignores_invalid_citation_ids(self):
+        answer = (
+            "The system processes documents [C99].\n"
+            "The system stores document metadata [C1]."
+        )
+
+        result = self.pipeline._find_uncited_sentences(
+            answer,
+            {"C1"}
+        )
+
+        self.assertEqual(
+            result,
+            ["The system processes documents [C99]."]
+        )
+
+    def test_find_uncited_sentences_detects_multiple_uncited_sentences(self):
+        answer = (
+            "Python is a programming language. "
+            "Java supports object-oriented programming [C1]. "
+            "JavaScript runs in web browsers."
+        )
+
+        result = self.pipeline._find_uncited_sentences(
+            answer,
+            {"C1"}
+        )
+
+        self.assertEqual(
+            result,
+            [
+                "Python is a programming language.",
+                "JavaScript runs in web browsers."
+            ]
+        )
+
+    def test_find_uncited_sentences_accepts_multiple_valid_citations(self):
+        answer = (
+            "Python is widely used [C1]. "
+            "Java supports object-oriented programming [C2]."
+        )
+
+        result = self.pipeline._find_uncited_sentences(
+            answer,
+            {"C1", "C2"}
+        )
+
+        self.assertEqual(result, [])
+
+    def test_find_uncited_sentences_accepts_citations_after_punctuation(self):
+        answer = "Python is widely used. [C1]"
+
+        result = self.pipeline._find_uncited_sentences(
+            answer,
+            {"C1"}
+        )
+
+        self.assertEqual(result, [])
+
+    def test_find_uncited_sentences_flags_citation_in_middle(self):
+        answer = "Python [C1] is widely used."
+
+        result = self.pipeline._find_uncited_sentences(
+            answer,
+            {"C1"}
+        )
+
+        self.assertEqual(
+            result,
+            ["Python [C1] is widely used."]
+        )
+
+    def test_find_uncited_sentences_accepts_multiple_citations_at_end(self):
+        answer = "Python is widely used. [C1] [C2]"
+
+        result = self.pipeline._find_uncited_sentences(
+            answer,
+            {"C1", "C2"}
+        )
+
+        self.assertEqual(result, [])
+
+    def test_find_uncited_sentences_detects_invalid_citation(self):
+        answer = (
+            "Python is widely used [C99]. "
+            "Java supports object-oriented programming [C1]."
+        )
+
+        result = self.pipeline._find_uncited_sentences(
+            answer,
+            {"C1"}
+        )
+
+        self.assertEqual(
+            result,
+            ["Python is widely used [C99]."]
+        )
+
+    def test_find_uncited_sentences_handles_mixed_paragraphs(self):
+        answer = (
+            "## Overview\n"
+            "Python is a programming language [C1]. "
+            "It supports multiple paradigms.\n"
+            "Java is also object-oriented [C2]."
+        )
+
+        result = self.pipeline._find_uncited_sentences(
+            answer,
+            {"C1", "C2"}
+        )
+
+        self.assertEqual(
+            result,
+            ["It supports multiple paradigms."]
+        )
 
     # --------------------------------------------------
     # Document retrieval
@@ -919,6 +1535,66 @@ class TestRAGPipeline(unittest.TestCase):
             "Process synchronization coordinates processes."
         )
 
+    def test_retrieve_uses_three_times_candidate_limit(self):
+        """Retrieval should request three times the desired top_k."""
+
+        self.pipeline.vector_store.search.return_value = {
+            "documents": [[]],
+            "metadatas": [[]],
+            "distances": [[]]
+        }
+
+        with patch(
+            "src.rag_pipeline.generate_query_embedding",
+            return_value=[0.1, 0.2, 0.3]
+        ):
+            self.pipeline.retrieve(
+                "Sample question",
+                top_k=4
+            )
+
+        self.pipeline.vector_store.search.assert_called_once_with(
+            query_embedding=[0.1, 0.2, 0.3],
+            top_k=12
+        )
+
+    def test_retrieve_limits_unique_chunks_to_top_k(self):
+        """Retrieval should return at most top_k unique chunks."""
+
+        documents = [
+            f"Unique document content number {i}."
+            for i in range(6)
+        ]
+
+        metadatas = [
+            {
+                "source": f"document_{i}.pdf",
+                "document_id": f"doc{i}",
+                "page": 1,
+                "chunk_index": 0
+            }
+            for i in range(6)
+        ]
+
+        results = {
+            "documents": [documents],
+            "metadatas": [metadatas],
+            "distances": [[0.1] * 6]
+        }
+
+        self.pipeline.vector_store.search.return_value = results
+
+        with patch(
+            "src.rag_pipeline.generate_query_embedding",
+            return_value=[0.1, 0.2, 0.3]
+        ):
+            retrieved = self.pipeline.retrieve(
+                "Sample question",
+                top_k=4
+            )
+
+        self.assertEqual(len(retrieved), 4)
+
     # --------------------------------------------------
     # Answer generation
     # --------------------------------------------------
@@ -937,6 +1613,74 @@ class TestRAGPipeline(unittest.TestCase):
                 "Sample question",
                 chat_history="invalid"
             )
+
+    def test_answer_limits_chat_history_message_length(self):
+        """Chat history messages should be limited to 1000 characters."""
+
+        long_message = "A" * 1500
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="Sample question"
+        ) as mock_rewrite, patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=[]
+        ):
+            self.pipeline.answer(
+                "Sample question",
+                chat_history=[
+                    {
+                        "role": "user",
+                        "content": long_message
+                    }
+                ]
+            )
+
+        history = mock_rewrite.call_args[0][1]
+
+        self.assertEqual(len(history), 1)
+        self.assertEqual(len(history[0]["content"]), 1000)
+        self.assertEqual(history[0]["content"], "A" * 1000)
+
+    def test_answer_preserves_extended_history_for_rewriting(self):
+        """Extended conversation history should reach query rewriting."""
+        history = [
+            {
+                "role": "user",
+                "content": f"Message {i}"
+            }
+            for i in range(8)
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="Sample question"
+        ) as mock_rewrite, patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=[]
+        ):
+            self.pipeline.answer(
+                "Sample question",
+                chat_history=history
+            )
+
+        retained_history = mock_rewrite.call_args[0][1]
+
+        self.assertEqual(len(retained_history), 8)
+
+        self.assertEqual(
+            retained_history[0]["content"],
+            "Message 0"
+        )
+
+        self.assertEqual(
+            retained_history[-1]["content"],
+            "Message 7"
+        )
 
     def test_answer_without_relevant_documents(self):
         """No relevant chunks should produce a fallback answer."""
@@ -999,6 +1743,1152 @@ class TestRAGPipeline(unittest.TestCase):
         self.assertEqual(result["citations"][0]["similarity"], 90.0)
         self.assertEqual(len(result["sources"]), 1)
         self.assertEqual(result["sources"][0]["source"], "sample.pdf")
+        self.assertIn("uncited_sentences", result)
+        self.assertEqual(result["uncited_sentences"], [])
+
+    def test_answer_includes_source_metadata_in_context(self):
+        """Generation prompt should include source names and page numbers."""
+
+        retrieved_chunks = [
+            {
+                "text": "Synchronization coordinates processes.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 10
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="What is synchronization?"
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "Synchronization coordinates processes. [C1]"
+                }
+            }
+        ) as mock_chat:
+            self.pipeline.answer("What is synchronization?")
+
+        generation_prompt = (
+            mock_chat.call_args_list[0].kwargs["messages"][1]["content"]
+        )
+
+        self.assertIn("sample.pdf", generation_prompt)
+        self.assertIn("page 10", generation_prompt)
+        self.assertIn("[Citation C1]", generation_prompt)
+
+    def test_answer_reports_uncited_sentences(self):
+        """Answer should report sentences without valid citations."""
+
+        retrieved_chunks = [
+            {
+                "text": "Synchronization coordinates processes.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 10
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="What is synchronization?"
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": (
+                        "Synchronization coordinates processes. "
+                        "It manages shared resources."
+                    )
+                }
+            }
+        ):
+            result = self.pipeline.answer(
+                "What is synchronization?"
+            )
+
+        self.assertEqual(
+            result["uncited_sentences"],
+            [
+                "Synchronization coordinates processes.",
+                "It manages shared resources."
+            ]
+        )
+
+    def test_answer_normalizes_retrieved_context(self):
+        """Retrieved PDF context should be normalized before generation."""
+
+        original_text = (
+            "Synchronization   coordinates\n\n"
+            "processes and manages shared resources."
+        )
+
+        retrieved_chunks = [
+            {
+                "text": original_text,
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 10
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="What is synchronization?"
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "Synchronization coordinates processes. [C1]"
+                }
+            }
+        ) as mock_chat:
+
+            result = self.pipeline.answer(
+                "What is synchronization?"
+            )
+
+        sent_messages = mock_chat.call_args_list[0].kwargs["messages"]
+        user_prompt = sent_messages[-1]["content"]
+
+        normalized_text = (
+            "Synchronization coordinates processes and manages shared resources."
+        )
+
+        self.assertIn(normalized_text, user_prompt)
+        self.assertNotIn(original_text, user_prompt)
+
+        self.assertEqual(
+            result["citations"][0]["excerpt"],
+            normalized_text
+        )
+
+        self.assertEqual(
+            result["citations"][0]["sources"][0]["page"],
+            10
+        )
+
+    def test_answer_uses_optimized_prompt_instructions(self):
+        """Answer generation should use the optimized prompt structure."""
+
+        retrieved_chunks = [
+            {
+                "text": "Synchronization coordinates processes.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 10
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="What is synchronization?"
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "Synchronization coordinates processes. [C1]"
+                }
+            }
+        ) as mock_chat:
+
+            self.pipeline.answer("What is synchronization?")
+
+        messages = mock_chat.call_args_list[0].kwargs["messages"]
+
+        system_prompt = messages[0]["content"]
+        user_prompt = messages[-1]["content"]
+
+        self.assertIn("EVIDENCE RULES", system_prompt)
+        self.assertIn("CITATION RULES", system_prompt)
+        self.assertIn("SECURITY RULES", system_prompt)
+
+        self.assertIn("RETRIEVED DOCUMENT EVIDENCE", user_prompt)
+        self.assertIn("USER QUESTION", user_prompt)
+        self.assertIn("FINAL RESPONSE REQUIREMENTS", user_prompt)
+
+    def test_answer_includes_multi_part_question_instructions(self):
+        """Prompt should instruct the model to answer every question part."""
+
+        retrieved_chunks = [
+            {
+                "text": "Synchronization coordinates processes.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 10
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="What is synchronization?"
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "Synchronization coordinates processes. [C1]"
+                }
+            }
+        ) as mock_chat:
+
+            self.pipeline.answer(
+                "What is synchronization, why is it needed, and what are its advantages?"
+            )
+
+        messages = mock_chat.call_args_list[0].kwargs["messages"]
+
+        system_prompt = messages[0]["content"]
+        user_prompt = messages[-1]["content"]
+
+        self.assertIn("MULTI-PART QUESTION HANDLING", system_prompt)
+        self.assertIn(
+    "Identify every distinct part of the user's question",
+    system_prompt
+)
+        self.assertIn("individual requirements", user_prompt)
+        self.assertIn("every part of the original question", user_prompt)
+
+    def test_answer_includes_completeness_instructions(self):
+        """Prompt should encourage complete, relevant answers."""
+
+        retrieved_chunks = [
+            {
+                "text": "Synchronization coordinates processes.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 10
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="What is synchronization?"
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "Synchronization coordinates processes. [C1]"
+                }
+            }
+        ) as mock_chat:
+
+            self.pipeline.answer("Explain synchronization.")
+
+        messages = mock_chat.call_args_list[0].kwargs["messages"]
+
+        system_prompt = messages[0]["content"]
+        user_prompt = messages[-1]["content"]
+
+        self.assertIn("ANSWER COMPLETENESS", system_prompt)
+        self.assertIn("Include all relevant information", system_prompt)
+        self.assertIn("Cover all relevant evidence", user_prompt)
+        self.assertIn("Avoid unnecessarily short", user_prompt)
+
+    def test_answer_includes_technical_explanation_instructions(self):
+        """Prompt should guide clear and accurate technical explanations."""
+
+        retrieved_chunks = [
+            {
+                "text": "Synchronization coordinates processes.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 10
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="Explain synchronization."
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "Synchronization coordinates processes. [C1]"
+                }
+            }
+        ) as mock_chat:
+
+            self.pipeline.answer("Explain synchronization.")
+
+        messages = mock_chat.call_args_list[0].kwargs["messages"]
+
+        system_prompt = messages[0]["content"]
+        user_prompt = messages[-1]["content"]
+
+        self.assertIn("TECHNICAL EXPLANATION", system_prompt)
+        self.assertIn("Break complex processes into logical steps", system_prompt)
+        self.assertIn(
+    "Preserve important technical terms and their documented definitions",
+    system_prompt
+)
+        self.assertIn("Explain technical concepts clearly", user_prompt)
+
+    def test_answer_includes_structure_and_readability_instructions(self):
+        """Prompt should guide clear and well-structured answers."""
+
+        retrieved_chunks = [
+            {
+                "text": "Step one prepares the data. Step two processes it.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 10
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="Explain the process."
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "1. Prepare the data. 2. Process it. [C1]"
+                }
+            }
+        ) as mock_chat:
+
+            self.pipeline.answer("Explain the process.")
+
+        messages = mock_chat.call_args_list[0].kwargs["messages"]
+
+        system_prompt = messages[0]["content"]
+        user_prompt = messages[-1]["content"]
+
+        self.assertIn(
+            "ANSWER STRUCTURE AND READABILITY",
+            system_prompt
+        )
+        self.assertIn(
+            "Use numbered lists when explaining sequential steps",
+            system_prompt
+        )
+        self.assertIn(
+            "Use tables only when comparing multiple items",
+            system_prompt
+        )
+        self.assertIn(
+            "Organize multi-topic answers into clearly defined sections",
+            user_prompt
+        )
+        self.assertIn(
+            "Avoid excessive formatting",
+            user_prompt
+        )
+
+    def test_answer_includes_redundancy_control_instructions(self):
+        """Prompt should prevent repetition without losing details."""
+
+        retrieved_chunks = [
+            {
+                "text": "The system stores documents. It also retrieves documents.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 10
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="Explain the system."
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "The system stores and retrieves documents. [C1]"
+                }
+            }
+        ) as mock_chat:
+
+            self.pipeline.answer("Explain the system.")
+
+        messages = mock_chat.call_args_list[0].kwargs["messages"]
+
+        system_prompt = messages[0]["content"]
+        user_prompt = messages[-1]["content"]
+
+        self.assertIn(
+            "REDUNDANCY CONTROL",
+            system_prompt
+        )
+        self.assertIn(
+            "Avoid repeating the same factual information",
+            system_prompt
+        )
+        self.assertIn(
+            "Preserve distinct details",
+            system_prompt
+        )
+        self.assertIn(
+            "Avoid repeating the same facts or explanations",
+            user_prompt
+        )
+        self.assertIn(
+            "Keep the answer complete, focused, and free from repetition",
+            user_prompt
+        )
+
+    def test_answer_includes_answer_length_control_instructions(self):
+        """Prompt should adjust answer length to question complexity."""
+
+        retrieved_chunks = [
+            {
+                "text": "The system processes uploaded documents.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 10
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="Explain the system."
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "The system processes uploaded documents. [C1]"
+                }
+            }
+        ) as mock_chat:
+
+            self.pipeline.answer("Explain the system.")
+
+        messages = mock_chat.call_args_list[0].kwargs["messages"]
+
+        system_prompt = messages[0]["content"]
+        user_prompt = messages[-1]["content"]
+
+        self.assertIn(
+            "ANSWER LENGTH CONTROL",
+            system_prompt
+        )
+        self.assertIn(
+            "Adjust answer length according to the complexity of the question",
+            system_prompt
+        )
+        self.assertIn(
+            "Answer simple questions directly and concisely",
+            system_prompt
+        )
+        self.assertIn(
+            "Never omit important evidence just to shorten an answer",
+            user_prompt
+        )
+        self.assertIn(
+            "Prioritize clarity, completeness, and relevance over answer length",
+            user_prompt
+        )
+
+    def test_answer_includes_evidence_based_examples_instructions(self):
+        """Prompt should prevent unsupported or fabricated examples."""
+
+        retrieved_chunks = [
+            {
+                "text": "The system processes uploaded documents.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 10
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="Explain the system."
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "The system processes uploaded documents. [C1]"
+                }
+            }
+        ) as mock_chat:
+
+            self.pipeline.answer("Explain the system.")
+
+        messages = mock_chat.call_args_list[0].kwargs["messages"]
+
+        system_prompt = messages[0]["content"]
+        user_prompt = messages[-1]["content"]
+
+        self.assertIn(
+            "EVIDENCE-BASED EXAMPLES",
+            system_prompt
+        )
+        self.assertIn(
+            "Use examples only when they are supported by retrieved passages",
+            system_prompt
+        )
+        self.assertIn(
+            "Never invent examples and present them as documented facts",
+            system_prompt
+        )
+        self.assertIn(
+            "Use examples only when supported by the retrieved documents",
+            user_prompt
+        )
+        self.assertIn(
+            "Do not fabricate examples when the documents provide none",
+            user_prompt
+        )
+
+    def test_answer_includes_conflicting_information_instructions(self):
+        """Prompt should handle contradictory document evidence accurately."""
+
+        retrieved_chunks = [
+            {
+                "text": "The process takes 5 days.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 10
+                    }
+                ]
+            },
+            {
+                "text": "The process takes 7 days.",
+                "similarity": 0.85,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 15
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="How long does the process take?"
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": (
+                        "The document contains conflicting durations: "
+                        "5 days [C1] and 7 days [C2]."
+                    )
+                }
+            }
+        ) as mock_chat:
+
+            self.pipeline.answer("How long does the process take?")
+
+        messages = mock_chat.call_args_list[0].kwargs["messages"]
+
+        system_prompt = messages[0]["content"]
+        user_prompt = messages[-1]["content"]
+
+        self.assertIn(
+            "CONFLICTING INFORMATION HANDLING",
+            system_prompt
+        )
+        self.assertIn(
+            "Identify contradictions between relevant retrieved passages",
+            system_prompt
+        )
+        self.assertIn(
+            "Do not arbitrarily choose one statement as correct",
+            system_prompt
+        )
+        self.assertIn(
+            "Present contradictory statements separately with their citations",
+            user_prompt
+        )
+        self.assertIn(
+            "Clearly acknowledge conflicts that cannot be resolved",
+            user_prompt
+        )
+
+    def test_answer_includes_insufficient_evidence_instructions(self):
+        """Prompt should handle incomplete document evidence correctly."""
+
+        retrieved_chunks = [
+            {
+                "text": "The system supports document uploads.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 10
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="Explain the system and its pricing."
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": (
+                        "The system supports document uploads. "
+                        "Its pricing is not established by the retrieved passage. [C1]"
+                    )
+                }
+            }
+        ) as mock_chat:
+
+            self.pipeline.answer(
+                "Explain the system and its pricing."
+            )
+
+        messages = mock_chat.call_args_list[0].kwargs["messages"]
+
+        system_prompt = messages[0]["content"]
+        user_prompt = messages[-1]["content"]
+
+        self.assertIn(
+            "INSUFFICIENT EVIDENCE HANDLING",
+            system_prompt
+        )
+        self.assertIn(
+            "Answer every part that is adequately supported",
+            system_prompt
+        )
+        self.assertIn(
+            "Do not guess, speculate, or fill information gaps",
+            system_prompt
+        )
+        self.assertIn(
+            "Answer all parts that are supported by retrieved evidence",
+            user_prompt
+        )
+        self.assertIn(
+            "Distinguish partial evidence from completely missing evidence",
+            user_prompt
+        )
+
+    def test_answer_includes_final_answer_verification_instructions(self):
+        """Prompt should verify answer accuracy before returning."""
+
+        retrieved_chunks = [
+            {
+                "text": "The system processes uploaded documents.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 10
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="Explain the system."
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "The system processes uploaded documents. [C1]"
+                }
+            }
+        ) as mock_chat:
+
+            self.pipeline.answer("Explain the system.")
+
+        messages = mock_chat.call_args_list[0].kwargs["messages"]
+
+        system_prompt = messages[0]["content"]
+        user_prompt = messages[-1]["content"]
+
+        self.assertIn(
+            "FINAL ANSWER VERIFICATION",
+            system_prompt
+        )
+        self.assertIn(
+            "Every part of the original question has been addressed",
+            system_prompt
+        )
+        self.assertIn(
+            "Every factual claim is supported by retrieved passages",
+            system_prompt
+        )
+        self.assertIn(
+            "no citation IDs are fabricated",
+            user_prompt
+        )
+        self.assertIn(
+            "Correct identified issues before returning the answer",
+            user_prompt
+        )
+
+    def test_answer_includes_strict_evidence_verification_instructions(self):
+        """Prompt should enforce strict evidence-based answers."""
+
+        retrieved_chunks = [
+            {
+                "text": "The system processes uploaded documents.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 10
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="Explain the system."
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "The system processes uploaded documents. [C1]"
+                }
+            }
+        ) as mock_chat:
+
+            self.pipeline.answer("Explain the system.")
+
+        messages = mock_chat.call_args_list[0].kwargs["messages"]
+        system_prompt = messages[0]["content"]
+
+        self.assertIn(
+            "STRICT EVIDENCE VERIFICATION",
+            system_prompt
+        )
+
+        self.assertIn(
+            "Verify that each factual statement is directly supported by retrieved passages",
+            system_prompt
+        )
+
+        self.assertIn(
+            "Never use general knowledge to complete missing document information",
+            system_prompt
+        )
+
+        self.assertIn(
+            "preserve that ambiguity",
+            system_prompt
+        )
+
+    def test_answer_prevents_unsupported_conclusions(self):
+        """Prompt should prevent conclusions beyond document evidence."""
+
+        retrieved_chunks = [
+            {
+                "text": "The system is designed to reduce processing time.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 11
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="Explain the system's results."
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": (
+                        "The system is designed to reduce processing time. [C1]"
+                    )
+                }
+            }
+        ) as mock_chat:
+
+            self.pipeline.answer("Explain the system's results.")
+
+        messages = mock_chat.call_args_list[0].kwargs["messages"]
+        system_prompt = messages[0]["content"]
+
+        self.assertIn(
+            "UNSUPPORTED CONCLUSION PREVENTION",
+            system_prompt
+        )
+
+        self.assertIn(
+            "Do not assume that two related facts prove a causal relationship",
+            system_prompt
+        )
+
+        self.assertIn(
+            "Do not assume that a stated objective was successfully achieved",
+            system_prompt
+        )
+
+        self.assertIn(
+            "Never present an unsupported conclusion as a documented fact",
+            system_prompt
+        )
+
+    def test_answer_includes_confidence_and_uncertainty_instructions(self):
+        """Prompt should communicate uncertainty accurately."""
+
+        retrieved_chunks = [
+            {
+                "text": "The system may improve processing efficiency.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 12
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="Does the system improve processing efficiency?"
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": (
+                        "The document suggests that the system may "
+                        "improve processing efficiency. [C1]"
+                    )
+                }
+            }
+        ) as mock_chat:
+
+            self.pipeline.answer(
+                "Does the system improve processing efficiency?"
+            )
+
+        messages = mock_chat.call_args_list[0].kwargs["messages"]
+        system_prompt = messages[0]["content"]
+
+        self.assertIn(
+            "CONFIDENCE AND UNCERTAINTY HANDLING",
+            system_prompt
+        )
+
+        self.assertIn(
+            "Match the certainty of every statement to the strength",
+            system_prompt
+        )
+
+        self.assertIn(
+            "Do not invent confidence percentages or numerical certainty scores",
+            system_prompt
+        )
+
+        self.assertIn(
+            "Distinguish between confirmed facts, partially supported",
+            system_prompt
+        )
+
+        self.assertIn(
+            "Do not confuse the absence of retrieved evidence with proof",
+            system_prompt
+        )
+
+    def test_answer_includes_technical_and_numerical_accuracy_instructions(self):
+        """Prompt should prevent fabricated technical details."""
+
+        retrieved_chunks = [
+            {
+                "text": "The system processes documents using an automated workflow.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 13
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="Explain the system's technical specifications."
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": (
+                        "The system processes documents using an "
+                        "automated workflow. [C1]"
+                    )
+                }
+            }
+        ) as mock_chat:
+
+            self.pipeline.answer(
+                "Explain the system's technical specifications."
+            )
+
+        messages = mock_chat.call_args_list[0].kwargs["messages"]
+        system_prompt = messages[0]["content"]
+
+        self.assertIn(
+            "TECHNICAL AND NUMERICAL ACCURACY",
+            system_prompt
+        )
+
+        self.assertIn(
+            "Never invent technical specifications, measurements, or numerical values",
+            system_prompt
+        )
+
+        self.assertIn(
+            "Preserve the units, ranges, conditions, and qualifications",
+            system_prompt
+        )
+
+        self.assertIn(
+            "Do not invent algorithms, implementation steps, configurations",
+            system_prompt
+        )
+
+        self.assertIn(
+            "Never present an assumed technical detail as a verified fact",
+            system_prompt
+        )
+
+    def test_answer_includes_citation_evidence_verification(self):
+        """Prompt should verify that citations support factual claims."""
+
+        retrieved_chunks = [
+            {
+                "text": "The system processes uploaded documents.",
+                "similarity": 0.90,
+                "sources": [
+                    {
+                        "source": "sample.pdf",
+                        "document_id": "doc1",
+                        "page": 14
+                    }
+                ]
+            }
+        ]
+
+        with patch.object(
+            self.pipeline,
+            "rewrite_query",
+            return_value="Explain the document processing system."
+        ), patch.object(
+            self.pipeline,
+            "retrieve",
+            return_value=retrieved_chunks
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value={
+                "message": {
+                    "content": (
+                        "The system processes uploaded documents. [C1]"
+                    )
+                }
+            }
+        ) as mock_chat:
+
+            self.pipeline.answer(
+                "Explain the document processing system."
+            )
+
+        messages = mock_chat.call_args_list[0].kwargs["messages"]
+        system_prompt = messages[0]["content"]
+
+        self.assertIn(
+            "CITATION EVIDENCE VERIFICATION",
+            system_prompt
+        )
+
+        self.assertIn(
+            "Verify that each citation directly supports the factual claim",
+            system_prompt
+        )
+
+        self.assertIn(
+            "Never assume that a valid citation ID automatically makes",
+            system_prompt
+        )
+
+        self.assertIn(
+            "If no retrieved passage supports a factual claim",
+            system_prompt
+        )
+
+    @patch("src.rag_pipeline.ollama.chat")
+    def test_verification_rejects_invalid_citation_ids(self, mock_chat):
+        """An invented citation should reject the verified answer."""
+
+        original_answer = "Machine learning is discussed [C1]."
+
+        mock_chat.return_value = {
+            "message": {
+                "content": "Machine learning is discussed [C99]."
+            }
+        }
+
+        result = self.pipeline._verify_generated_answer(
+            question="What is discussed?",
+            generated_answer=original_answer,
+            context="[Citation C1]\nMachine learning.",
+            valid_citation_ids={"C1"}
+        )
+
+        self.assertEqual(result, original_answer)
 
     def test_answer_ollama_failure(self):
         """Ollama failures should become readable pipeline errors."""
