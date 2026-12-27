@@ -1,71 +1,144 @@
+
+
 # SolveAI – Local PDF RAG Assistant
 
-A locally running AI-powered PDF question-answering application built with Python, Ollama, ChromaDB and Gradio.
+**A private, locally running AI-powered document assistant built with Python, Ollama, ChromaDB and Gradio.**
 
-SolveAI allows users to upload PDF documents, build a searchable knowledge base, and ask questions about their documents using a Retrieval-Augmented Generation (RAG) pipeline.
+SolveAI transforms your PDF documents into an intelligent, searchable knowledge base. Upload documents, ask questions in natural language, explore contextual information and receive evidence-based answers with supporting document references.
 
-The application runs locally and uses Ollama for language generation and text embeddings.
+Powered by a Retrieval-Augmented Generation (RAG) pipeline, SolveAI combines local language models, semantic search, conversation memory and evidence verification to deliver a more useful document-question-answering experience.
+
+The application features a premium, Apple-inspired dark interface designed for a clean, modern and responsive user experience.
+
+---
+
+## Application Preview
+
+SolveAI features a redesigned interface with four main sections:
+
+- **Dashboard** – Overview of your knowledge base and quick navigation.
+- **Chat** – Conversational interaction with your indexed PDF documents.
+- **Upload** – Upload, process and index PDF documents.
+- **Manage** – Review, refresh and delete indexed documents.
+
+### Application Screenshots
+
+**1. Dashboard**
+
+Your central workspace for accessing the knowledge base and navigating the application.
+
+![SolveAI Dashboard](docs/screenshots/Dashboard.png)
+
+**2. Chat with Documents**
+
+Ask questions, explore concepts and receive AI-generated answers with supporting document citations.
+
+![SolveAI Chat](docs/screenshots/Chat-with-documents.png)
+
+**3. Upload Documents**
+
+Upload multiple PDFs and process them into searchable document embeddings.
+
+![SolveAI Upload](docs/screenshots/Upload-documents.png)
+
+**4. Manage Documents**
+
+Review indexed documents, inspect database information and safely delete selected documents.
+
+![SolveAI Manage](docs/screenshots/Manage-documents.png)
+
+---
 
 ## Features
 
-### PDF Document Processing
-- Upload and process PDF documents.
-- Extract text from PDF pages.
-- Split extracted content into overlapping chunks.
-- Generate embeddings using Ollama.
-- Store document chunks in a persistent ChromaDB database.
+### 1. PDF Document Processing
+
+- Upload multiple PDF documents.
+- Extract text from individual PDF pages.
+- Split extracted content into overlapping text chunks.
+- Generate semantic embeddings using Ollama.
+- Store document chunks and embeddings in persistent ChromaDB storage.
 - Detect duplicate documents using SHA-256 content hashing.
-- Support documents with identical filenames but different contents.
-
-### AI-Powered Question Answering
-- Ask questions about indexed PDF documents.
-- Retrieve relevant passages using vector similarity search.
-- Generate answers using a locally running Ollama model.
-- Use recent conversation history to understand follow-up questions.
-- Rewrite contextual questions before retrieval when necessary.
-- Display supporting document excerpts and page references.
-- Filter retrieved passages using a configurable similarity threshold.
-
-### Document Management
-- View indexed documents.
-- Display document information, including page and chunk counts.
-- Refresh the knowledge base overview.
-- Delete selected documents from the vector database.
+- Support identical filenames with different document contents.
 - Preserve indexed documents across application restarts.
+- Handle invalid, corrupted, encrypted and text-free PDFs.
 
-### User Interface
-The Gradio interface contains three sections:
+### 2. Advanced AI-Powered Question Answering
 
-1. **Upload Documents** – Upload PDFs and view processing results.
-2. **Chat with Documents** – Ask questions and view AI-generated answers with supporting sources.
-3. **Manage Documents** – View, refresh and delete indexed documents.
+- Ask natural-language questions about indexed documents.
+- Retrieve relevant passages using vector similarity search.
+- Generate answers using a locally running Ollama language model.
+- Rewrite contextual questions when necessary.
+- Understand follow-up questions using conversation history.
+- Preserve important conversational context.
+- Prioritize recent discussion topics and avoid unrelated historical context.
+- Handle multi-part questions and technical explanations.
+- Provide evidence-based answers using retrieved document passages.
 
-### Error Handling
-- Detect invalid, corrupted and encrypted PDFs.
+### 3. Intelligent Retrieval System
+
+- Retrieve additional candidate passages before final selection.
+- Apply configurable similarity filtering.
+- Remove duplicate retrieved passages.
+- Preserve multiple source references for shared passages.
+- Optimize retrieved context before answer generation.
+- Support contextual query rewriting for improved retrieval.
+
+### 4. Hallucination Reduction and Evidence Verification
+
+- Verify generated answers against retrieved PDF passages.
+- Identify unsupported conclusions and assumptions.
+- Validate citation IDs.
+- Check citation-to-evidence relevance.
+- Detect factual statements without valid citation coverage.
+- Preserve uncertainty when document evidence is insufficient.
+- Avoid introducing unsupported technical specifications or numerical values.
+- Apply a final evidence-verification pass before displaying answers.
+
+### 5. Source Citations and References
+
+- Generate structured citation identifiers.
+- Associate citations with retrieved document passages.
+- Include source document names and page numbers.
+- Display supporting excerpts alongside generated answers.
+- Preserve source metadata for retrieved passages.
+- Validate citation IDs and identify missing or invalid citations.
+- Report sentences without valid citation coverage.
+
+### 6. Document Management
+
+- View all indexed documents.
+- Display document names, page counts and chunk counts.
+- View total indexed documents and database chunk statistics.
+- Refresh document information.
+- Delete selected documents.
+- Confirm deletion before removing documents.
+- Synchronize document information across application sections.
+
+### 7. Premium User Interface
+
+- Apple-inspired dark visual design.
+- Deep-black and charcoal interface surfaces.
+- Minimal, professional layouts.
+- Refined typography and consistent spacing.
+- Responsive layouts for desktop, MacBook, tablet and mobile screens.
+- Smooth section transitions and subtle animations.
+- Interactive buttons and polished controls.
+- Dedicated chat interface with suggested question starters.
+- Copyable chat responses.
+- Conversation clearing with confirmation.
+- Clear loading and interaction states.
+- Reduced-motion accessibility support.
+
+### 8. Error Handling
+
+- Detect invalid and unsupported PDF files.
+- Handle corrupted and password-protected PDFs.
 - Handle PDFs without extractable text.
-- Display readable error messages for common Ollama failures.
-- Validate application configuration.
-- Handle invalid questions and retrieval errors.
-
-## Application Screenshots
-
-### 1. Upload Documents
-
-Upload PDF files, process documents and view the knowledge base.
-
-![SolveAI Upload Documents](docs/screenshots/upload-documents.png)
-
-### 2. Chat with Documents
-
-Ask questions about indexed PDFs and receive answers with supporting citations.
-
-![SolveAI Chat with Documents](docs/screenshots/chat-with-documents.png)
-
-### 3. Manage Documents
-
-View indexed documents, refresh the knowledge base and delete documents.
-
-![SolveAI Manage Documents](docs/screenshots/manage-documents.png)
+- Display readable Ollama connection errors.
+- Handle missing language models.
+- Validate questions and configuration values.
+- Provide safe database and document-management error handling.
 
 ---
 
@@ -75,53 +148,70 @@ View indexed documents, refresh the knowledge base and delete documents.
 |---|---|
 | Programming Language | Python |
 | User Interface | Gradio |
-| Language Model | Ollama – qwen2.5:3b |
-| Embedding Model | Ollama – nomic-embed-text |
+| Language Model | Ollama – `qwen2.5:3b` |
+| Embedding Model | Ollama – `nomic-embed-text` |
 | Vector Database | ChromaDB |
 | PDF Processing | PyPDF |
+| Embedding Generation | Ollama Embeddings |
 | Configuration | python-dotenv |
 | Testing | unittest |
 | Code Coverage | coverage.py |
+| Version Control | Git and GitHub |
 
-## Architecture
+---
+
+## System Architecture
+
+SolveAI follows a modular Retrieval-Augmented Generation architecture.
 
 ```text
-                 User
-                   |
-                   v
-             Gradio Interface
-                   |
-          +--------+--------+
-          |                 |
-          v                 v
-     PDF Upload        User Question
-          |                 |
-          v                 v
-     PDF Extraction    Query Rewriting
-          |                 |
-          v                 v
-     Text Chunking     Query Embedding
-          |                 |
-          v                 v
-    Ollama Embeddings  ChromaDB Search
-          |                 |
-          v                 v
-       ChromaDB        Relevant Chunks
-          |                 |
-          |                 v
-          |          Context + History
-          |                 |
-          |                 v
-          |          Ollama LLM
-          |                 |
-          |                 v
-          |          Generated Answer
-          |                 |
-          +-----------------+
-                            |
-                            v
-                  Answer with Citations
+                    USER
+                      |
+                      v
+               GRADIO INTERFACE
+                      |
+             +--------+--------+
+             |                 |
+             v                 v
+        PDF UPLOAD        USER QUESTION
+             |                 |
+             v                 v
+       PDF EXTRACTION     QUERY ANALYSIS
+             |                 |
+             v                 v
+       TEXT CHUNKING      QUERY REWRITING
+             |                 |
+             v                 v
+    OLLAMA EMBEDDINGS    QUERY EMBEDDING
+             |                 |
+             v                 v
+          CHROMADB <---- VECTOR SEARCH
+             |                 |
+             |                 v
+             |          RELEVANT PASSAGES
+             |                 |
+             |                 v
+             |          CONTEXT OPTIMIZATION
+             |                 |
+             |                 v
+             |          OLLAMA LANGUAGE MODEL
+             |                 |
+             |                 v
+             |          GENERATED ANSWER
+             |                 |
+             |                 v
+             |         EVIDENCE VERIFICATION
+             |                 |
+             +-----------------+
+                      |
+                      v
+             VALIDATED RESPONSE
+                      |
+                      v
+             ANSWER WITH CITATIONS
 ```
+
+---
 
 ## Project Structure
 
@@ -133,6 +223,7 @@ SolveAI/
 ├── requirements.txt
 ├── .env.example
 ├── .gitignore
+├── README.md
 │
 ├── src/
 │   ├── __init__.py
@@ -145,29 +236,57 @@ SolveAI/
 ├── tests/
 │   └── test_pipeline.py
 │
+├── docs/
+│   └── screenshots/
+│       ├── dashboard.png
+│       ├── chat-with-documents.png
+│       ├── upload-documents.png
+│       └── manage-documents.png
+│
 ├── data/
-│   └── documents/
 │
 └── database/
     └── chroma_db/
 ```
 
-Generated folders such as the virtual environment, uploaded documents and ChromaDB database are excluded from Git.
+**Important directories:**
+
+- `app.py` – Gradio interface, UI styling and application event handlers.
+- `config.py` – Application configuration and environment-variable handling.
+- `src/` – Core RAG pipeline, document processing, embeddings and vector database implementation.
+- `tests/` – Automated unit tests.
+- `docs/screenshots/` – Application screenshots used in this README.
+- `data/` – Local document storage.
+- `database/chroma_db/` – Persistent ChromaDB storage.
+
+The virtual environment, private environment configuration and local database files are excluded from Git.
+
+---
 
 ## Requirements
 
-- Python 3.9 or later (Python 3.9.6 was used for project testing).
-- Ollama installed and running.
-- Git.
-- Sufficient disk space for downloaded AI models and indexed documents.
+Before installing SolveAI, ensure you have:
 
-## Installation
+- Python 3.9 or later.
+- Ollama installed.
+- Git installed.
+- Sufficient disk space for language models and indexed documents.
+- A system capable of running the selected local AI models.
+
+---
+
+## Installation and Setup
 
 ### 1. Clone the repository
 
 ```bash
-git clone <YOUR_GITHUB_REPOSITORY_URL>
-cd SolveAI
+git clone https://github.com/LearnerOp02/SolveAI-Local-PDF-RAG-Assistant.git
+```
+
+Navigate to the project directory:
+
+```bash
+cd SolveAI-Local-PDF-RAG-Assistant
 ```
 
 ### 2. Create a virtual environment
@@ -176,7 +295,7 @@ cd SolveAI
 python3 -m venv venv
 ```
 
-Activate it:
+Activate the environment.
 
 **macOS / Linux**
 
@@ -198,18 +317,18 @@ pip install -r requirements.txt
 
 ### 4. Install and configure Ollama
 
-Download and install Ollama from:
+Download Ollama:
 
 https://ollama.com/
 
-Download the required models:
+Pull the required models:
 
 ```bash
 ollama pull qwen2.5:3b
 ollama pull nomic-embed-text
 ```
 
-Ensure Ollama is running before starting the application.
+Ensure Ollama is running before launching SolveAI.
 
 ### 5. Configure environment variables
 
@@ -219,7 +338,7 @@ Create your local environment file:
 cp .env.example .env
 ```
 
-The `.env` file contains the model, database and retrieval configuration.
+The `.env` file contains configuration for language models, embeddings, retrieval and persistent database storage.
 
 ### 6. Run the application
 
@@ -227,9 +346,13 @@ The `.env` file contains the model, database and retrieval configuration.
 python app.py
 ```
 
-Open the application in your browser:
+Open the following address in your browser:
 
+```text
 http://127.0.0.1:7860
+```
+
+---
 
 ## Configuration
 
@@ -239,74 +362,111 @@ SolveAI uses environment variables defined in `.env`.
 |---|---|---|
 | `OLLAMA_MODEL` | `qwen2.5:3b` | Language generation model |
 | `EMBEDDING_MODEL` | `nomic-embed-text` | Text embedding model |
-| `CHROMA_PATH` | `database/chroma_db` | Persistent vector database location |
+| `CHROMA_PATH` | `database/chroma_db` | Persistent database location |
 | `COLLECTION_NAME` | `solveai_documents` | ChromaDB collection |
 | `CHUNK_SIZE` | `800` | Maximum text chunk size |
 | `CHUNK_OVERLAP` | `120` | Overlap between consecutive chunks |
-| `TOP_K` | `4` | Number of initial retrieval results |
-| `SIMILARITY_THRESHOLD` | `0.60` | Minimum similarity required for retrieval |
+| `TOP_K` | `4` | Number of final retrieval results |
+| `SIMILARITY_THRESHOLD` | `0.60` | Minimum similarity threshold |
 
 Configuration values are validated during application initialization.
 
+---
+
+## How SolveAI Works
+
+1. The user uploads one or more PDF documents.
+2. SolveAI extracts readable text from the PDF pages.
+3. Extracted text is divided into overlapping chunks.
+4. Ollama generates embeddings for the document chunks.
+5. Chunks, embeddings and metadata are stored in ChromaDB.
+6. The user submits a natural-language question.
+7. SolveAI evaluates whether the question needs contextual rewriting.
+8. A query embedding is generated.
+9. ChromaDB retrieves relevant candidate passages.
+10. Similarity filtering and deduplication optimize the retrieved results.
+11. Relevant passages and conversation context are provided to the language model.
+12. Ollama generates an evidence-based response.
+13. The verification stage checks the generated answer against retrieved evidence.
+14. Citation references are validated and associated with their source documents.
+15. The final answer and supporting references are displayed in the chat interface.
+
+---
+
 ## Running Tests
 
-Run the automated test suite:
+Run the complete automated test suite:
 
 ```bash
-python -m unittest tests/test_pipeline.py -v
+python -m unittest tests.test_pipeline -v
 ```
 
 Run tests with code coverage:
 
 ```bash
-coverage run -m unittest tests/test_pipeline.py
+coverage run -m unittest tests.test_pipeline
 coverage report -m
 ```
 
-### Current Testing Results
+### Testing Status
 
-- **Automated tests:** 63
-- **Overall code coverage:** 93%
-- **Vector store coverage:** 100%
-- **Text splitter coverage:** 100%
+The Step 14 backend and RAG pipeline test suite reached:
 
-The tests use isolated temporary databases and mocked dependencies where appropriate, keeping the persistent application database separate.
+**121 passing tests.**
 
-## How It Works
+The suite includes tests covering:
 
-1. A user uploads a PDF document.
-2. SolveAI extracts text from the document.
-3. The extracted text is divided into smaller overlapping chunks.
-4. Ollama generates embeddings for the chunks.
-5. Chunks, embeddings and document metadata are stored in ChromaDB.
-6. A user submits a question.
-7. Recent conversation history can be used to rewrite the question for better contextual retrieval.
-8. SolveAI generates a query embedding and searches ChromaDB.
-9. Relevant passages are selected using similarity filtering.
-10. The retrieved context is passed to Ollama for answer generation.
-11. The answer is displayed with supporting document excerpts and page references.
+- PDF processing and text extraction.
+- Text chunking.
+- Embedding generation.
+- Vector database operations.
+- Retrieval and similarity filtering.
+- Contextual query rewriting.
+- Conversation memory.
+- Answer generation.
+- Citation validation.
+- Evidence verification.
+- Error handling and fallback behavior.
+
+Run the tests again after making application changes to verify the current version.
+
+---
 
 ## Important Notes
 
 - SolveAI is designed for local execution.
-- Ollama models must be downloaded before use.
-- The vector database persists between application restarts.
-- Duplicate detection is based on PDF file content rather than filenames.
-- Chat history is maintained in the current Gradio session and is not permanently stored.
-- Similarity scores indicate retrieval similarity, not factual confidence.
-- Generated answers should be checked against their cited PDF passages.
+- Ollama and the required models must be installed before use.
+- PDF processing, embeddings and language generation use the configured local services.
+- The ChromaDB database persists between application restarts.
+- Duplicate detection uses document content rather than filenames.
+- Chat history is maintained within the current Gradio session and is not permanently stored.
+- Similarity scores represent retrieval similarity, not factual confidence.
+- Evidence verification reduces unsupported answers but cannot guarantee that every generated statement is correct.
+- Always review important answers against the original cited PDF passages.
+
+---
 
 ## Future Improvements
 
-Potential areas for further development:
+Potential areas for further development include:
 
-- Improved retrieval strategies and reranking.
-- More advanced citation validation.
-- Persistent chat history.
+- Advanced retrieval and reranking strategies.
+- More comprehensive RAG evaluation metrics.
+- Persistent conversation history.
 - Support for additional document formats.
-- Better evaluation using RAG-specific metrics.
-- Deployment options for hosted environments.
+- Improved document preview and navigation.
+- More advanced retrieval-quality benchmarking.
+- Deployment and distribution options.
+
+---
 
 ## License
 
-This project is intended for educational and portfolio purposes. Add a suitable open-source license before distributing it publicly.
+This project is intended for educational and portfolio purposes.
+
+Add an appropriate open-source license before distributing or modifying the project for public use.
+
+---
+
+**Built with Python, Ollama, ChromaDB and Gradio.**
+
