@@ -1,4 +1,3 @@
-
 import gradio as gr
 
 from pathlib import Path
@@ -57,126 +56,6 @@ def get_user_error_message(error):
         "An unexpected error occurred. "
         "Please check the application Terminal for details."
     )
-
-
-# ============================================================
-# CUSTOM CSS
-# ============================================================
-
-custom_css = """
-.gradio-container {
-    width: 100% !important;
-    max-width: 1200px !important;
-    margin: auto !important;
-    padding: 20px !important;
-}
-
-.app-header {
-    text-align: center;
-    padding: 35px 20px;
-    margin-bottom: 25px;
-    border-radius: 18px;
-    background: linear-gradient(135deg, #eef2ff, #f8fafc);
-}
-
-.app-header h1 {
-    font-size: clamp(28px, 4vw, 38px);
-    font-weight: 750;
-    color: #3730a3;
-    margin-bottom: 8px;
-}
-
-.app-header p {
-    color: #475569;
-    font-size: 15px;
-}
-
-.section-heading {
-    margin-bottom: 20px;
-}
-
-.section-card {
-    border: 1px solid var(--border-color-primary);
-    border-radius: 14px;
-    padding: 20px;
-    margin-bottom: 18px;
-    min-width: 0;
-}
-
-.status-panel {
-    border-radius: 10px;
-    padding: 14px;
-    background: var(--background-fill-secondary);
-    overflow-wrap: anywhere;
-}
-
-.primary-button {
-    font-weight: 600 !important;
-    min-height: 45px !important;
-}
-
-.chatbot {
-    min-width: 0 !important;
-}
-
-.footer {
-    text-align: center;
-    padding: 25px 15px;
-    margin-top: 35px;
-    color: #64748b;
-    border-top: 1px solid var(--border-color-primary);
-    font-size: 13px;
-}
-
-.footer strong {
-    color: #3730a3;
-    font-size: 18px;
-}
-
-@media (max-width: 900px) {
-    .gradio-container {
-        padding: 14px !important;
-    }
-
-    .section-card {
-        padding: 16px;
-    }
-}
-
-@media (max-width: 640px) {
-    .gradio-container {
-        padding: 8px !important;
-    }
-
-    .app-header {
-        padding: 24px 12px;
-        margin-bottom: 16px;
-        border-radius: 12px;
-    }
-
-    .app-header h1 {
-        font-size: 29px;
-    }
-
-    .app-header p {
-        font-size: 13px;
-    }
-
-    .section-card {
-        padding: 12px;
-        margin-bottom: 12px;
-    }
-
-    .primary-button {
-        min-height: 44px !important;
-    }
-
-    .footer {
-        padding: 20px 10px;
-        font-size: 12px;
-    }
-}
-"""
 
 
 # ============================================================
@@ -560,367 +439,314 @@ def clear_chat():
 
 
 # ============================================================
-# BUILD GRADIO INTERFACE
+# USER INTERFACE
 # ============================================================
+
+CSS = """
+/* Design tokens, mapped onto Gradio's own theme variables */
+body, body.dark, .gradio-container {
+    --bg: #09090B; --surface: #101114; --raised: #17181D; --elevated: #1E2026;
+    --line: rgba(255,255,255,.08); --line-2: rgba(255,255,255,.14);
+    --text: #F5F5F7; --text-2: #A1A1AA; --muted: #8E8E96;
+    --accent: #8B9CFB; --warning: #FBBF24; --danger: #FB7185;
+    --fast: 140ms; --standard: 200ms; --ease: cubic-bezier(.2,.8,.2,1);
+
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --body-background-fill: var(--bg);
+    --background-fill-primary: var(--surface);
+    --background-fill-secondary: var(--raised);
+    --block-background-fill: var(--surface);
+    --block-border-color: var(--line);
+    --border-color-primary: var(--line);
+    --body-text-color: var(--text);
+    --body-text-color-subdued: var(--text-2);
+    --block-label-text-color: var(--text-2);
+    --block-title-text-color: var(--text);
+    --block-info-text-color: var(--text-2);
+    --input-background-fill: var(--raised);
+    --input-border-color: var(--line-2);
+    --input-border-color-focus: var(--accent);
+    --input-placeholder-color: var(--muted);
+    --button-primary-background-fill: var(--accent);
+    --button-primary-background-fill-hover: #A3B1FC;
+    --button-primary-text-color: var(--bg);
+    --button-secondary-background-fill: var(--raised);
+    --button-secondary-background-fill-hover: var(--elevated);
+    --button-secondary-text-color: var(--text);
+    --button-cancel-background-fill: var(--danger);
+    --button-cancel-background-fill-hover: #FD8C9C;
+    --button-cancel-text-color: var(--bg);
+    --color-accent: var(--accent);
+    --block-radius: 14px;
+    --button-large-radius: 10px;
+    --button-small-radius: 10px;
+    color-scheme: dark;
+}
+body, gradio-app { background: #09090B !important; }
+.gradio-container { background: #09090B !important; }
+.gradio-container { box-sizing: border-box !important; width: 100% !important; min-width: 0 !important;
+    max-width: 1040px !important; margin: auto !important;
+    padding: 20px max(20px, env(safe-area-inset-right)) !important; }
+
+#brand { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+#brand b { font-size: 22px; letter-spacing: -.02em; color: var(--text); }
+#brand span { font-size: 14px; color: var(--text-2); }
+
+button[role="tab"] { font-weight: 550; min-height: 44px; transition: color var(--standard); }
+button[role="tab"][aria-selected="true"] { color: var(--text) !important; }
+[role="tabpanel"] { animation: enter var(--standard) var(--ease); }
+@keyframes enter { from { opacity: 0; } to { opacity: 1; } }
+
+.page-title h2 { font-size: 28px; font-weight: 650; letter-spacing: -.02em; margin: 20px 0 4px; }
+.page-title p { color: var(--text-2); }
+
+.panel { background: var(--surface); border: 1px solid var(--line);
+    border-radius: 14px; padding: 18px !important; overflow-wrap: anywhere; }
+.steps { color: var(--text-2); }
+#chat-page { max-width: 820px; margin: 0 auto; width: 100%; }
+
+.action { min-height: 46px !important; font-weight: 600 !important; }
+.action, .quiet { transition: background-color var(--fast), transform var(--fast); }
+.quiet { min-height: 44px !important; }
+.action:active:not(:disabled), .quiet:active:not(:disabled) { transform: scale(.98); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+.confirm { border-left: 3px solid var(--warning); padding-left: 12px; }
+
+.prose { line-height: 1.65; overflow-wrap: anywhere; }
+.prose pre { overflow-x: auto; }
+.prose table { display: block; max-width: 100%; overflow-x: auto; }
+.message h2 { font-size: 18px; }
+.message h3 { font-size: 15px; }
+.prose blockquote { border-left: 2px solid var(--accent); padding-left: 12px; }
+
+:focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 2px; }
+footer { display: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation-duration: .01ms !important; }
+    .action:active, .quiet:active { transform: none !important; }
+}
+"""
+
+# Added through `head` because Gradio rewrites selectors inside `css` media
+# queries, which stops rules aimed at the outer container from matching.
+MOBILE_CSS = """<style>
+@media (max-width: 640px) {
+    body .gradio-container { padding: 10px !important; }
+    body .gradio-container main { padding-left: 0 !important; padding-right: 0 !important; }
+    body .page-title h2 { font-size: 23px; }
+    body .tab-container button { padding: 0 7px !important; font-size: 14px !important; }
+    body textarea, body input { font-size: 16px !important; } /* stops iOS zoom on focus */
+}
+</style>"""
+
+THEME = gr.themes.Base(
+    primary_hue="indigo",
+    neutral_hue="zinc",
+    font_mono=["SF Mono", "Menlo", "Consolas", "monospace"],
+)
+
+STARTERS = [
+    "Summarize the key points.",
+    "Explain the main concept in simple terms.",
+    "What are the important techniques?",
+]
+
+
+def title(heading, text):
+    gr.Markdown(f"## {heading}\n\n{text}", elem_classes="page-title")
+
+
+def lock(count):
+    """Disable `count` controls while a task runs."""
+    return lambda: [gr.update(interactive=False) for _ in range(count)]
+
+
+def unlock(count):
+    return lambda: [gr.update(interactive=True) for _ in range(count)]
+
+
+def has_files(selected):
+    return gr.update(interactive=bool(selected))
+
+
+def ask_delete(doc):
+    if not doc:
+        return gr.update(visible=False), "Select a document first."
+    labels = {value: label for label, value in get_document_choices()}
+    name = str(labels.get(doc, doc)).replace("`", "'")
+    return gr.update(visible=True), f"Delete `{name}`? Check the name before confirming."
+
+
+def reset_delete():
+    return gr.update(visible=False), ""
+
 
 with gr.Blocks(
     title="SolveAI - Local Document Assistant",
-    theme=gr.themes.Soft(
-        primary_hue="indigo",
-        secondary_hue="slate",
-        neutral_hue="slate"
-    ),
-    css=custom_css
+    theme=THEME,
+    css=CSS,
+    head=MOBILE_CSS,
+    js="() => { document.body.classList.add('dark'); }",
 ) as demo:
 
-    # --------------------------------------------------------
-    # HEADER
-    # --------------------------------------------------------
+    gr.HTML('<div id="brand"><b>SolveAI</b>'
+            '<span>Local PDF assistant</span></div>')
 
-    gr.HTML(
-        """
-        <div class="app-header">
-            <h1>SolveAI</h1>
-            <p><strong>Your Intelligent Local PDF Assistant</strong></p>
-            <p>
-                Upload documents, explore their contents,
-                ask questions and discover useful information.
-            </p>
-            <p>
-                Powered by Ollama, Qwen 2.5 3B and ChromaDB
-            </p>
-        </div>
-        """
-    )
+    history = gr.State(value=[])
 
-    # ========================================================
-    # TAB 1: UPLOAD DOCUMENTS
-    # ========================================================
+    with gr.Tabs() as tabs:
 
-    with gr.Tab("Upload Documents"):
+        with gr.Tab("Dashboard", id="home"):
+            title("Your knowledge base",
+                  "Add PDFs, then ask questions about them.")
+            home_status = gr.Markdown(elem_classes="panel")
+            with gr.Row():
+                go_upload = gr.Button("Upload documents", variant="primary",
+                                      elem_classes="action")
+                go_chat = gr.Button("Open chat", elem_classes="action")
+            gr.Markdown("1. Upload one or more PDFs.\n"
+                        "2. Wait for processing to finish.\n"
+                        "3. Ask a question in Chat.", elem_classes="steps")
+            gr.Markdown("Powered by Ollama, Qwen 2.5 3B and ChromaDB.",
+                        elem_classes="steps")
 
-        gr.Markdown(
-            """
-            ## Upload your documents
+        with gr.Tab("Chat", id="chat"):
+            with gr.Column(elem_id="chat-page"):
+                title("Chat with your documents",
+                      "Answers include supporting references when found.")
+                chatbot = gr.Chatbot(
+                    label="Conversation",
+                    type="messages",
+                    height="55dvh",
+                    show_copy_button=True,
+                    placeholder="### What would you like to know?\n"
+                                "Upload a PDF first, then ask below or pick a starter.",
+                )
+                with gr.Row():
+                    starters = [gr.Button(text, size="sm", elem_classes="quiet")
+                                for text in STARTERS]
+                with gr.Row(equal_height=True):
+                    question = gr.Textbox(
+                        label="Your question",
+                        show_label=False,
+                        placeholder="Ask about your PDFs...",
+                        lines=2,
+                        max_lines=5,
+                        scale=6,
+                    )
+                    send = gr.Button("Send", variant="primary", scale=1,
+                                     elem_classes="action")
+                clear = gr.Button("Clear conversation", size="sm",
+                                  elem_classes="quiet")
+                with gr.Row(visible=False) as clear_row:
+                    keep_chat = gr.Button("Keep conversation", elem_classes="action")
+                    confirm_clear = gr.Button("Yes, clear it", variant="stop",
+                                              elem_classes="action")
 
-            Add PDF files to your local knowledge base. SolveAI
-            extracts their content, creates searchable chunks,
-            and indexes them for question answering.
-            """,
-            elem_classes="section-heading"
-        )
-
-        with gr.Group(elem_classes="section-card"):
-
-            gr.Markdown(
-                """
-                ### Select PDF files
-
-                Drag and drop your PDFs below or browse your Mac.
-
-                - Supported format: PDF (.pdf)
-                - Multiple files can be uploaded together.
-                - Exact duplicate documents are automatically detected.
-                """
-            )
-
-            pdf_files = gr.File(
+        with gr.Tab("Upload", id="upload"):
+            title("Upload documents",
+                  "PDF only. Exact duplicates are skipped.")
+            files = gr.File(
                 label="Drop PDF files here",
                 file_types=[".pdf"],
                 file_count="multiple",
                 type="filepath",
-                height=220
+                height=220,
             )
+            process = gr.Button("Process and index", variant="primary",
+                                interactive=False, elem_classes="action")
+            upload_result = gr.Markdown("No files processed yet.",
+                                        elem_classes="panel")
+            upload_status = gr.Markdown(elem_classes="panel")
+            with gr.Accordion("Indexed documents", open=False):
+                upload_list = gr.Markdown()
 
-            process_button = gr.Button(
-                "Process & Index Documents",
-                variant="primary",
-                elem_classes="primary-button"
-            )
-
-            gr.Markdown(
-                "Processing happens locally using Ollama and ChromaDB."
-            )
-
-        gr.Markdown("### Processing Results")
-
-        processing_status = gr.Markdown(
-            value="Upload PDF files to get started.",
-            elem_classes="status-panel"
-        )
-
-        gr.Markdown("### Knowledge Base Overview")
-
-        database_status = gr.Markdown(
-            value=get_database_status(),
-            elem_classes="status-panel"
-        )
-
-        document_list_upload = gr.Markdown(
-            value=get_document_list()
-        )
-
-    # ========================================================
-    # TAB 2: CHAT WITH DOCUMENTS
-    # ========================================================
-
-    with gr.Tab("Chat with Documents"):
-
-        gr.Markdown(
-            """
-            ## Chat with your documents
-
-            Ask questions about your uploaded PDFs.
-            Explore topics, understand concepts and ask follow-up questions.
-            """,
-            elem_classes="section-heading"
-        )
-
-        chat_history_state = gr.State(value=[])
-
-        with gr.Group(elem_classes="section-card"):
-
-            chatbot = gr.Chatbot(
-                label="Conversation",
-                type="messages",
-                height=550,
-                show_copy_button=True,
-                placeholder=(
-                    "Your conversation will appear here. "
-                    "Start by asking a question about your documents."
-                )
-            )
-
-            gr.Markdown(
-                """
-                **Suggested approach:** Start with a specific question.
-                You can then ask follow-ups such as:
-
-                - Explain this concept in simple terms.
-                - What are its important techniques?
-                - Summarize the key points.
-                """
-            )
-
-            with gr.Row():
-
-                question_input = gr.Textbox(
-                    label="Your Question",
-                    placeholder="Ask something about your uploaded PDFs...",
-                    lines=2,
-                    max_lines=5,
-                    scale=6,
-                    container=True
-                )
-
-                ask_button = gr.Button(
-                    "Send",
-                    variant="primary",
-                    scale=1,
-                    elem_classes="primary-button"
-                )
-
-            with gr.Row():
-
-                clear_button = gr.Button(
-                    "Clear Conversation",
-                    variant="secondary"
-                )
-
-        gr.Markdown(
-            """
-            **Privacy:** Your documents are processed locally using
-            Ollama and ChromaDB. Chat history is maintained separately
-            for each active session.
-            """
-        )
-
-    # ========================================================
-    # TAB 3: MANAGE DOCUMENTS
-    # ========================================================
-
-    with gr.Tab("Manage Documents"):
-
-        gr.Markdown(
-            """
-            ## Manage your knowledge base
-
-            Monitor indexed documents, review storage information
-            and manage your local PDF collection.
-            """,
-            elem_classes="section-heading"
-        )
-
-        with gr.Group(elem_classes="section-card"):
-
-            gr.Markdown("### Knowledge Base Overview")
-
-            manage_database_status = gr.Markdown(
-                value=get_database_status(),
-                elem_classes="status-panel"
-            )
-
-            refresh_button = gr.Button(
-                "Refresh Knowledge Base",
-                variant="secondary"
-            )
-
-        with gr.Group(elem_classes="section-card"):
-
-            gr.Markdown("### Indexed Documents")
-
-            gr.Markdown(
-                "Review the PDFs currently stored in your knowledge base."
-            )
-
-            manage_document_list = gr.Markdown(
-                value=get_document_list()
-            )
-
-        with gr.Group(elem_classes="section-card"):
-
-            gr.Markdown("### Delete a Document")
-
-            gr.Markdown(
-                """
-                Select a document below to permanently remove
-                its indexed content from the ChromaDB knowledge base.
-                """
-            )
-
-            document_dropdown = gr.Dropdown(
-                label="Select a document to delete",
+        with gr.Tab("Manage", id="manage"):
+            title("Manage documents", "Review or remove indexed PDFs.")
+            manage_status = gr.Markdown(elem_classes="panel")
+            manage_list = gr.Markdown(elem_classes="panel")
+            refresh = gr.Button("Refresh list", elem_classes="action")
+            dropdown = gr.Dropdown(
+                label="Document to delete",
                 choices=get_document_choices(),
                 interactive=True,
-                value=None
+                value=None,
             )
+            delete = gr.Button("Delete document", variant="stop",
+                               elem_classes="action")
+            delete_result = gr.Markdown(elem_classes="confirm")
+            with gr.Row(visible=False) as confirm_row:
+                cancel = gr.Button("Keep document", elem_classes="action")
+                confirm = gr.Button("Yes, delete document",
+                                    variant="stop", elem_classes="action")
 
-            delete_button = gr.Button(
-                "Delete Selected Document",
-                variant="stop"
-            )
+    # ---------------- Events ----------------
 
-            delete_status = gr.Markdown(
-                value="No document selected.",
-                elem_classes="status-panel"
-            )
+    go_upload.click(lambda: gr.Tabs(selected="upload"), outputs=tabs)
+    go_chat.click(lambda: gr.Tabs(selected="chat"), outputs=tabs)
 
-    # ========================================================
-    # FOOTER
-    # ========================================================
+    for button, text in zip(starters, STARTERS):
+        button.click(lambda value=text: value, outputs=question)
 
-    gr.HTML(
-        """
-        <div class="footer">
-            <strong>SolveAI</strong>
-            <br>
-            Local AI-powered document intelligence
-            <br>
-            Powered by Ollama, Qwen 2.5 3B and ChromaDB
-            <br><br>
-            Your documents and AI models are processed locally.
-        </div>
-        """
-    )
+    # Lock chat controls so a question can't be sent twice or cleared mid-answer.
+    # .then() runs even after an error, so controls are always unlocked.
+    chat_controls = [question, send, clear, *starters]
+    for trigger in (send.click, question.submit):
+        trigger(
+            lock(len(chat_controls)), outputs=chat_controls, queue=False,
+        ).then(
+            chat_with_documents,
+            inputs=[question, history],
+            outputs=[question, chatbot, history],
+        ).then(unlock(len(chat_controls)), outputs=chat_controls)
 
-    # ========================================================
-    # EVENT CONNECTIONS
-    # ========================================================
+    clear.click(lambda: gr.update(visible=True), outputs=clear_row)
+    keep_chat.click(lambda: gr.update(visible=False), outputs=clear_row)
+    confirm_clear.click(
+        clear_chat, outputs=[question, chatbot, history]
+    ).then(lambda: gr.update(visible=False), outputs=clear_row)
 
-    process_button.click(
-        fn=process_documents,
-        inputs=[pdf_files],
-        outputs=[
-            processing_status,
-            database_status,
-            document_list_upload,
-            document_dropdown
-        ]
-    )
+    files.change(has_files, inputs=files, outputs=process)
 
-    ask_button.click(
-        fn=chat_with_documents,
-        inputs=[
-            question_input,
-            chat_history_state
-        ],
-        outputs=[
-            question_input,
-            chatbot,
-            chat_history_state
-        ]
-    )
+    process.click(lock(2), outputs=[process, files]).then(
+        process_documents,
+        inputs=[files],
+        outputs=[upload_result, upload_status, upload_list, dropdown],
+    ).then(
+        refresh_all_documents,
+        outputs=[upload_status, upload_list, manage_list,
+                 manage_status, dropdown],
+    ).then(get_database_status, outputs=home_status
+    ).then(lambda: gr.update(interactive=True), outputs=files
+    ).then(has_files, inputs=files, outputs=process)
 
-    question_input.submit(
-        fn=chat_with_documents,
-        inputs=[
-            question_input,
-            chat_history_state
-        ],
-        outputs=[
-            question_input,
-            chatbot,
-            chat_history_state
-        ]
-    )
+    refresh.click(
+        refresh_documents,
+        outputs=[manage_list, manage_status, dropdown],
+    ).then(get_database_status, outputs=home_status)
 
-    clear_button.click(
-        fn=clear_chat,
-        inputs=[],
-        outputs=[
-            question_input,
-            chatbot,
-            chat_history_state
-        ]
-    )
+    delete.click(ask_delete, inputs=dropdown,
+                 outputs=[confirm_row, delete_result])
+    cancel.click(reset_delete, outputs=[confirm_row, delete_result])
+    dropdown.input(reset_delete, outputs=[confirm_row, delete_result])
 
-    refresh_button.click(
-        fn=refresh_documents,
-        inputs=[],
-        outputs=[
-            manage_document_list,
-            manage_database_status,
-            document_dropdown
-        ]
-    )
+    delete_controls = [confirm, cancel, delete, dropdown, refresh]
+    confirm.click(lock(5), outputs=delete_controls).then(
+        delete_and_refresh,
+        inputs=[dropdown],
+        outputs=[delete_result, manage_list, manage_status,
+                 dropdown, upload_status, upload_list],
+    ).then(get_database_status, outputs=home_status
+    ).then(unlock(5), outputs=delete_controls
+    ).then(lambda: gr.update(visible=False), outputs=confirm_row)
 
-    delete_button.click(
-        fn=delete_and_refresh,
-        inputs=[document_dropdown],
-        outputs=[
-            delete_status,
-            manage_document_list,
-            manage_database_status,
-            document_dropdown,
-            database_status,
-            document_list_upload
-        ]
-    )
-
-
-    # Refresh database information whenever the browser page loads.
     demo.load(
-        fn=refresh_all_documents,
-        inputs=[],
-        outputs=[
-            database_status,
-            document_list_upload,
-            manage_document_list,
-            manage_database_status,
-            document_dropdown
-        ]
-    )
+        refresh_all_documents,
+        outputs=[upload_status, upload_list, manage_list,
+                 manage_status, dropdown],
+    ).then(get_database_status, outputs=home_status)
 
-
-
-# ============================================================
-# LAUNCH APPLICATION
-# ============================================================
 
 if __name__ == "__main__":
-
-    demo.launch(
-        server_name="127.0.0.1",
-        server_port=7860,
-        inbrowser=True
-    )
+    demo.launch(server_name="127.0.0.1", server_port=7860, inbrowser=True)
