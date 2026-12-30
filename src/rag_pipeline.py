@@ -289,21 +289,40 @@ class RAGPipeline:
         return f"Ollama request failed: {error}"
 
     @staticmethod
-    def _chat(messages, temperature, max_tokens):
-        """Send one bounded request to the language model."""
+    def _chat(messages, temperature, max_tokens, on_text=None):
+        """
+        Send one bounded request to the language model.
+
+        With on_text, the reply is streamed and on_text receives all the
+        text written so far each time more arrives.
+        """
 
         # A changed num_ctx makes Ollama reload the model, so every call
         # uses the same options for it.
-        return ollama.chat(
-            model=OLLAMA_MODEL,
-            messages=messages,
-            options={
+        request = {
+            "model": OLLAMA_MODEL,
+            "messages": messages,
+            "options": {
                 "temperature": temperature,
                 "num_ctx": CONTEXT_WINDOW,
                 "num_predict": max_tokens
             },
-            keep_alive=KEEP_ALIVE
-        )
+            "keep_alive": KEEP_ALIVE
+        }
+
+        if on_text is None:
+            return ollama.chat(**request)
+
+        text = ""
+
+        for chunk in ollama.chat(stream=True, **request):
+            piece = chunk["message"]["content"]
+
+            if piece:
+                text += piece
+                on_text(text)
+
+        return {"message": {"content": text}}
 
     # --------------------------------------------------
     # Text analysis
@@ -998,7 +1017,8 @@ Standalone search question:
         return f"{notice}\n\n{remaining}"
 
     def _apply_verification(
-        self, question, answer, context, citations, allow_correction=True
+        self, question, answer, context, citations, allow_correction=True,
+        on_check=None
     ):
         """
         Make sure the answer is supported by the retrieved passages.
@@ -1024,6 +1044,9 @@ Standalone search question:
             ) <= known_numbers
             for sentence in unsupported
         )):
+            if on_check:
+                on_check()
+
             corrected = self._verify_generated_answer(
                 question=question,
                 generated_answer=answer,
@@ -1341,10 +1364,17 @@ comments about the verification.
 
         return sample_passages(chunks, limit)
 
-    def answer(self, question, chat_history=None, top_k=TOP_K):
+    def answer(
+        self, question, chat_history=None, top_k=TOP_K,
+        on_text=None, on_check=None
+    ):
         """
         Generate an answer using retrieved PDF context
         and return structured citations.
+
+        on_text receives the unchecked answer while it is being written.
+        on_check is called if the model is asked to correct it, which
+        takes as long again. The returned answer is the checked one.
         """
 
         if not isinstance(question, str) or not question.strip():
@@ -1511,7 +1541,8 @@ comments about the verification.
                 max_tokens=(
                     min(OVERVIEW_TOKENS, MAX_ANSWER_TOKENS)
                     if overview else MAX_ANSWER_TOKENS
-                )
+                ),
+                on_text=on_text
             )
 
             generated_answer = (
@@ -1547,7 +1578,8 @@ comments about the verification.
             answer=generated_answer,
             context=context,
             citations=citations,
-            allow_correction=not overview
+            allow_correction=not overview,
+            on_check=on_check
         )
 
         generated_answer = self._remove_claims_about(

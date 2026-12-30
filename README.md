@@ -127,6 +127,7 @@ Review indexed documents, inspect database information and safely delete selecte
 - Smooth section transitions and subtle animations.
 - Interactive buttons and polished controls.
 - Dedicated chat interface with suggested question starters.
+- Your question appears at once and the answer is shown while it is written.
 - Copyable chat responses.
 - Conversation clearing with confirmation.
 - Clear loading and interaction states.
@@ -400,7 +401,7 @@ Configuration values are validated during application initialization.
 12. Ollama generates an evidence-based response.
 13. The verification stage compares every sentence with the retrieved evidence. It repairs citations and removes unsupported sentences, and asks the language model for a correction only for wrong numbers or a mostly unsupported answer.
 14. Citation references are validated and associated with their source documents.
-15. The final answer and supporting references are displayed in the chat interface.
+15. The answer appears in the chat while it is written, and is then replaced by the checked version with its supporting references.
 
 ---
 
@@ -423,7 +424,7 @@ coverage report -m
 
 The Step 14 backend and RAG pipeline test suite reached:
 
-**179 passing tests.**
+**185 passing tests.**
 
 The suite includes tests covering:
 

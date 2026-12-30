@@ -1,6 +1,9 @@
 import html
 import os
+import queue
 import re
+import threading
+import time
 from pathlib import Path
 
 # Gradio reads this on import. Without it, every start reports usage
@@ -12,6 +15,10 @@ from gradio.utils import get_upload_folder
 
 from config import MAX_PDF_SIZE_MB
 from src.rag_pipeline import RAGPipeline
+
+
+# Pause between screen updates while an answer is being written.
+REDRAW_SECONDS = 0.08
 
 
 # ============================================================
@@ -396,7 +403,74 @@ def delete_and_refresh(document_id):
 # CHAT AND CITATION FUNCTIONS
 # ============================================================
 
-def chat_with_documents(question, chat_history):
+def format_reply(result):
+    """Turn a pipeline result into the chat message that is shown."""
+
+    answer = disable_embeds(result["answer"])
+    citations = result.get("citations", [])
+
+    if citations:
+
+        citation_lines = [
+            "\n\n---\n\n## Supporting References"
+        ]
+
+        for citation in citations:
+
+            citation_id = citation["citation_id"]
+            excerpt = citation["excerpt"]
+            similarity = citation["similarity"]
+
+            # Passages sampled for an overview were not searched for.
+            score = (
+                "" if similarity is None
+                else f"**Retrieval similarity:** {similarity:.2f}%\n\n"
+            )
+
+            citation_lines.append(
+                f"\n### Citation [{citation_id}]\n"
+                f"{score}"
+                f"**Supporting passage:**\n\n"
+                f"> {show_as_text(excerpt.strip())}\n"
+            )
+
+            citation_lines.append("\n**Source documents:**")
+
+            for source in citation["sources"]:
+
+                document_id = source.get("document_id")
+
+                if document_id:
+
+                    citation_lines.append(
+                        f"- **{show_as_text(source['source'])}** "
+                        f"(ID: `{document_id[:8]}`) "
+                        f"— Page {source['page']}"
+                    )
+
+                else:
+
+                    citation_lines.append(
+                        f"- **{show_as_text(source['source'])}** "
+                        f"— Page {source['page']}"
+                    )
+
+            citation_lines.append("\n")
+
+        answer += "\n".join(citation_lines)
+
+    else:
+
+        answer += (
+            "\n\n---\n\n"
+            "**Supporting References:** "
+            "No relevant document passages were retrieved."
+        )
+
+    return answer
+
+
+def chat_with_documents(question, chat_history, on_text=None, on_check=None):
     """Handle questions, conversation history and citations."""
 
     history = list(chat_history or [])
@@ -410,69 +484,12 @@ def chat_with_documents(question, chat_history):
 
         result = rag.answer(
             question,
-            chat_history=history
+            chat_history=history,
+            on_text=on_text,
+            on_check=on_check
         )
 
-        answer = disable_embeds(result["answer"])
-        citations = result.get("citations", [])
-
-        if citations:
-
-            citation_lines = [
-                "\n\n---\n\n## Supporting References"
-            ]
-
-            for citation in citations:
-
-                citation_id = citation["citation_id"]
-                excerpt = citation["excerpt"]
-                similarity = citation["similarity"]
-
-                # Passages sampled for an overview were not searched for.
-                score = (
-                    "" if similarity is None
-                    else f"**Retrieval similarity:** {similarity:.2f}%\n\n"
-                )
-
-                citation_lines.append(
-                    f"\n### Citation [{citation_id}]\n"
-                    f"{score}"
-                    f"**Supporting passage:**\n\n"
-                    f"> {show_as_text(excerpt.strip())}\n"
-                )
-
-                citation_lines.append("\n**Source documents:**")
-
-                for source in citation["sources"]:
-
-                    document_id = source.get("document_id")
-
-                    if document_id:
-
-                        citation_lines.append(
-                            f"- **{show_as_text(source['source'])}** "
-                            f"(ID: `{document_id[:8]}`) "
-                            f"— Page {source['page']}"
-                        )
-
-                    else:
-
-                        citation_lines.append(
-                            f"- **{show_as_text(source['source'])}** "
-                            f"— Page {source['page']}"
-                        )
-
-                citation_lines.append("\n")
-
-            answer += "\n".join(citation_lines)
-
-        else:
-
-            answer += (
-                "\n\n---\n\n"
-                "**Supporting References:** "
-                "No relevant document passages were retrieved."
-            )
+        answer = format_reply(result)
 
         updated_history = history + [
             {
@@ -507,6 +524,73 @@ def chat_with_documents(question, chat_history):
         # Keep the original history unchanged so the error
         # does not become part of the conversation context.
         return question, display_history, history
+
+
+def chat_stream(question, chat_history):
+    """
+    Show the question at once and the answer while it is being written.
+
+    Yields the same three outputs as chat_with_documents(), whose result
+    is the last one.
+    """
+
+    history = list(chat_history or [])
+
+    if not question or not question.strip():
+        yield question, history, history
+        return
+
+    def shown(reply):
+        """The conversation with a reply that is still being written."""
+
+        return "", history + [
+            {"role": "user", "content": question.strip()},
+            {"role": "assistant", "content": reply}
+        ], history
+
+    events = queue.Queue()
+
+    def work():
+        try:
+            events.put(("done", chat_with_documents(
+                question,
+                history,
+                on_text=lambda text: events.put(("text", text)),
+                on_check=lambda: events.put(("check", None))
+            )))
+        except BaseException as error:
+            events.put(("failed", error))
+
+    yield shown("_Searching your documents…_")
+
+    threading.Thread(target=work, daemon=True).start()
+    text = ""
+
+    while True:
+        waiting = [events.get()]
+
+        # Draw only the newest state if the model is ahead of the page.
+        while not events.empty():
+            waiting.append(events.get())
+
+        for kind, value in waiting:
+            if kind == "done":
+                yield value
+                return
+
+            if kind == "failed":
+                raise value
+
+            if kind == "text":
+                text = value
+
+        reply = disable_embeds(text)
+
+        if waiting[-1][0] == "check":
+            reply += "\n\n_Checking this against your documents…_"
+
+        yield shown(reply)
+        time.sleep(REDRAW_SECONDS)
 
 
 def clear_chat():
@@ -665,6 +749,45 @@ def reset_delete():
     return gr.update(visible=False), ""
 
 
+# Keeps the newest question at the top of the chat, so that it and its
+# answer are in view. Stops as soon as the reader scrolls.
+PAGE_SCRIPT = """() => {
+    document.body.classList.add('dark');
+
+    let asked = 0;
+    let follow = false;
+
+    const stop = (event) => {
+        if (event.target.closest?.('#chatbot')) follow = false;
+    };
+    for (const type of ['wheel', 'touchstart', 'mousedown', 'keydown']) {
+        document.addEventListener(type, stop, {passive: true});
+    }
+
+    const pin = () => {
+        const box = document.querySelector('#chatbot .bubble-wrap');
+        const questions = box?.querySelectorAll('.message-row.user-row');
+
+        // Counts from zero again after the conversation is cleared.
+        const count = questions?.length ?? 0;
+        if (count > asked) follow = true;
+        asked = count;
+        if (!follow || !count) return;
+
+        const gap = questions[asked - 1].getBoundingClientRect().top
+            - box.getBoundingClientRect().top - 8;
+        if (Math.abs(gap) > 1) box.scrollTop += gap;
+    };
+
+    // The chat also scrolls itself, at no fixed time after drawing, so
+    // pin after every change and after every scroll that was not the reader's.
+    new MutationObserver(() => setTimeout(pin, 30)).observe(
+        document.body, {subtree: true, childList: true, characterData: true}
+    );
+    document.addEventListener('scroll', () => setTimeout(pin, 30), true);
+}"""
+
+
 with gr.Blocks(
     title="SolveAI - Local Document Assistant",
     theme=THEME,
@@ -673,7 +796,7 @@ with gr.Blocks(
     analytics_enabled=False,
     # Remove abandoned uploads after a day.
     delete_cache=(3600, 86400),
-    js="() => { document.body.classList.add('dark'); }",
+    js=PAGE_SCRIPT,
 ) as demo:
 
     gr.HTML('<div id="brand"><b>SolveAI</b>'
@@ -702,6 +825,7 @@ with gr.Blocks(
                 title("Chat with your documents",
                       "Answers include supporting references when found.")
                 chatbot = gr.Chatbot(
+                    elem_id="chatbot",
                     label="Conversation",
                     type="messages",
                     height="55dvh",
@@ -782,9 +906,11 @@ with gr.Blocks(
         trigger(
             lock(len(chat_controls)), outputs=chat_controls, queue=False,
         ).then(
-            chat_with_documents,
+            chat_stream,
             inputs=[question, history],
             outputs=[question, chatbot, history],
+            # The chat itself shows what is happening.
+            show_progress="hidden",
         ).then(unlock(len(chat_controls)), outputs=chat_controls)
 
     clear.click(lambda: gr.update(visible=True), outputs=clear_row)

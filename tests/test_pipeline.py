@@ -3405,6 +3405,124 @@ class TestResponseOptimization(unittest.TestCase):
         self.assertEqual(chunks[0]["sources"][0]["source"], "old.pdf")
 
 
+class TestStreaming(unittest.TestCase):
+    """Show the question at once and the answer as it is written."""
+
+    def setUp(self):
+        self.pipeline = RAGPipeline.__new__(RAGPipeline)
+        self.pipeline.vector_store = MagicMock()
+
+    def test_answer_is_reported_while_it_is_written(self):
+        written = []
+        chunks = ["Paging divides ", "", "memory [C1]."]
+
+        with patch.object(
+            self.pipeline, "retrieve",
+            return_value=[passage("Paging divides memory.")]
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value=iter([reply(chunk) for chunk in chunks])
+        ) as mock_chat:
+            result = self.pipeline.answer(
+                "What is paging?", on_text=written.append
+            )
+
+        self.assertTrue(mock_chat.call_args.kwargs["stream"])
+        self.assertEqual(
+            written, ["Paging divides ", "Paging divides memory [C1]."]
+        )
+        self.assertEqual(result["answer"], "Paging divides memory [C1].")
+
+    def test_a_correction_is_announced(self):
+        checks = []
+
+        with patch.object(
+            self.pipeline, "retrieve",
+            return_value=[passage("Seek time moves the disk arm.")]
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            side_effect=[
+                iter([reply("Quantum computers entangle photons [C1].")]),
+                reply("Seek time moves the disk arm [C1].")
+            ]
+        ):
+            result = self.pipeline.answer(
+                "What is seek time?",
+                on_text=lambda text: None,
+                on_check=lambda: checks.append(True)
+            )
+
+        self.assertEqual(checks, [True])
+        self.assertEqual(
+            result["answer"], "Seek time moves the disk arm [C1]."
+        )
+
+    def stream(self, question, history, answer):
+        """Run the chat handler the interface uses with a fake pipeline."""
+
+        import app
+
+        with patch.object(app.rag, "answer", side_effect=answer), patch.object(
+            app, "REDRAW_SECONDS", 0
+        ):
+            return list(app.chat_stream(question, history))
+
+    def test_question_appears_first_and_checked_answer_last(self):
+        earlier = [{"role": "user", "content": "Hi"}]
+
+        def answer(question, chat_history, on_text, on_check):
+            on_text("Draft <img src=x> ![a](y)")
+            on_check()
+            return {"answer": "Checked [C1].", "citations": []}
+
+        updates = self.stream("  What is paging?  ", earlier, answer)
+        first_box, first_chat, first_history = updates[0]
+
+        self.assertEqual(first_box, "")
+        self.assertEqual(first_chat[-2]["content"], "What is paging?")
+        self.assertIn("Searching", first_chat[-1]["content"])
+        self.assertEqual(first_history, earlier)
+
+        for _, chat, history in updates[1:-1]:
+            self.assertNotIn("<img", chat[-1]["content"])
+            self.assertNotIn("![", chat[-1]["content"])
+            self.assertEqual(history, earlier)
+
+        _, chat, history = updates[-1]
+        self.assertTrue(chat[-1]["content"].startswith("Checked [C1]."))
+        self.assertEqual(history, chat)
+        self.assertEqual(len(history), 3)
+
+    def test_failure_gives_the_question_back(self):
+        def answer(question, chat_history, on_text, on_check):
+            on_text("Half an answ")
+            raise RuntimeError("Could not connect to Ollama.")
+
+        updates = self.stream("What is paging?", [], answer)
+        box, chat, history = updates[-1]
+
+        self.assertEqual(box, "What is paging?")
+        self.assertIn("Ollama is not running", chat[-1]["content"])
+        self.assertNotIn("Half an answ", chat[-1]["content"])
+        self.assertEqual(history, [])
+
+    def test_page_script_targets_the_chat(self):
+        import app
+
+        ids = [
+            block.elem_id for block in app.demo.blocks.values()
+            if type(block).__name__ == "Chatbot"
+        ]
+
+        self.assertEqual(ids, ["chatbot"])
+        self.assertIn("#chatbot", app.PAGE_SCRIPT)
+
+    def test_empty_question_changes_nothing(self):
+        self.assertEqual(
+            self.stream("  ", [], AssertionError), [("  ", [], [])]
+        )
+
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
