@@ -11,6 +11,7 @@ from config import (
     CONTEXT_WINDOW,
     KEEP_ALIVE,
     MAX_ANSWER_TOKENS,
+    MAX_QUESTION_LENGTH,
     OLLAMA_MODEL,
     SIMILARITY_THRESHOLD,
     TOP_K
@@ -1214,6 +1215,12 @@ comments about the verification.
             raise ValueError("Question cannot be empty.")
 
         question = question.strip()
+
+        if len(question) > MAX_QUESTION_LENGTH:
+            raise ValueError(
+                f"Your question has {len(question):,} characters. "
+                f"Please shorten it to {MAX_QUESTION_LENGTH:,} or fewer."
+            )
 
         if chat_history is None:
             chat_history = []

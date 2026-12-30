@@ -33,19 +33,19 @@ Your central workspace for accessing the knowledge base and navigating the appli
 
 Ask questions, explore concepts and receive AI-generated answers with supporting document citations.
 
-![SolveAI Chat](docs/screenshots/Chat-with-documents.png)
+![SolveAI Chat](docs/screenshots/chat-with-documents.png)
 
 **3. Upload Documents**
 
 Upload multiple PDFs and process them into searchable document embeddings.
 
-![SolveAI Upload](docs/screenshots/Upload-documents.png)
+![SolveAI Upload](docs/screenshots/upload-documents.png)
 
 **4. Manage Documents**
 
 Review indexed documents, inspect database information and safely delete selected documents.
 
-![SolveAI Manage](docs/screenshots/Manage-documents.png)
+![SolveAI Manage](docs/screenshots/manage-documents.png)
 
 ---
 
@@ -234,11 +234,12 @@ SolveAI/
 │   └── vector_store.py
 │
 ├── tests/
+│   ├── benchmark_rag.py
 │   └── test_pipeline.py
 │
 ├── docs/
 │   └── screenshots/
-│       ├── dashboard.png
+│       ├── Dashboard.png
 │       ├── chat-with-documents.png
 │       ├── upload-documents.png
 │       └── manage-documents.png
@@ -371,6 +372,9 @@ SolveAI uses environment variables defined in `.env`.
 | `CHUNK_OVERLAP` | `120` | Overlap between consecutive chunks |
 | `TOP_K` | `4` | Number of final retrieval results |
 | `SIMILARITY_THRESHOLD` | `0.60` | Minimum similarity threshold |
+| `MAX_QUESTION_LENGTH` | `2000` | Longest accepted question, in characters |
+| `MAX_PDF_SIZE_MB` | `100` | Largest accepted PDF |
+| `MAX_PDF_PAGES` | `2000` | Most pages accepted in one PDF |
 
 Configuration values are validated during application initialization.
 
@@ -415,7 +419,7 @@ coverage report -m
 
 The Step 14 backend and RAG pipeline test suite reached:
 
-**150 passing tests.**
+**166 passing tests.**
 
 The suite includes tests covering:
 
@@ -447,7 +451,9 @@ Run the tests again after making application changes to verify the current versi
 
 ## Important Notes
 
-- SolveAI is designed for local execution.
+- SolveAI is designed for local execution. Gradio's usage reporting is switched off, and images linked in PDFs are never loaded.
+- The app's temporary copy of an uploaded PDF is deleted once it is indexed. Your original file is not touched.
+- SolveAI has no user accounts. Do not expose it to the internet.
 - Ollama and the required models must be installed before use.
 - PDF processing, embeddings and language generation use the configured local services.
 - The ChromaDB database persists between application restarts.

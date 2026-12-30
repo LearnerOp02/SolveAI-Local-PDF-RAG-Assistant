@@ -1,8 +1,23 @@
 
+import atexit
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
 import unittest
 import tempfile
 from pathlib import Path
 from unittest.mock import patch, MagicMock
+
+from pypdf import PdfReader, PdfWriter
+
+# Importing the app opens the database. This has to be set before any
+# project import, so that tests never touch the real one.
+TEST_DATABASE = tempfile.mkdtemp(prefix="solveai_tests_")
+os.environ["CHROMA_PATH"] = TEST_DATABASE
+atexit.register(shutil.rmtree, TEST_DATABASE, ignore_errors=True)
 
 from src.document_loader import load_pdf
 from src.text_splitter import split_text
@@ -17,7 +32,8 @@ from config import (
     CONTEXT_WINDOW,
     EMBEDDING_MODEL,
     KEEP_ALIVE,
-    MAX_ANSWER_TOKENS
+    MAX_ANSWER_TOKENS,
+    MAX_QUESTION_LENGTH
 )
 
 
@@ -3385,6 +3401,280 @@ class TestResponseOptimization(unittest.TestCase):
         ]])
 
         self.assertEqual(chunks[0]["sources"][0]["source"], "old.pdf")
+
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def pdf_bytes(*page_texts):
+    """Build a minimal PDF with one line of text per page."""
+
+    objects = [
+        b"<</Type/Catalog/Pages 2 0 R>>",
+        b"",
+        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"
+    ]
+    page_ids = []
+
+    for text in page_texts:
+        content = f"BT /F1 12 Tf 40 700 Td ({text}) Tj ET".encode()
+        objects.append(
+            b"<</Length %d>>stream\n%s\nendstream" % (len(content), content)
+        )
+        objects.append(
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]"
+            b"/Resources<</Font<</F1 3 0 R>>>>/Contents %d 0 R>>"
+            % len(objects)
+        )
+        page_ids.append(len(objects))
+
+    objects[1] = b"<</Type/Pages/Count %d/Kids[%s]>>" % (
+        len(page_ids), b" ".join(b"%d 0 R" % number for number in page_ids)
+    )
+
+    result = b"%PDF-1.4\n"
+    offsets = []
+
+    for number, content in enumerate(objects, start=1):
+        offsets.append(len(result))
+        result += b"%d 0 obj\n%s\nendobj\n" % (number, content)
+
+    table = b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    size = len(objects) + 1
+
+    return result + (
+        b"xref\n0 %d\n0000000000 65535 f \n%s"
+        b"trailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF"
+        % (size, table, size, len(result))
+    )
+
+
+class TestInputSafety(unittest.TestCase):
+    """Uploads, limits and text that comes from untrusted PDFs."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def save(self, content, name="notes.pdf"):
+        path = self.folder / name
+        path.write_bytes(content)
+        return path
+
+    def encrypted(self, password):
+        writer = PdfWriter(
+            clone_from=PdfReader(io.BytesIO(pdf_bytes("Paging notes")))
+        )
+        writer.encrypt(password, "owner", algorithm="RC4-128")
+        output = io.BytesIO()
+        writer.write(output)
+        return output.getvalue()
+
+    # ---------------- Reading PDFs ----------------
+
+    def test_pdf_with_minor_format_errors_is_read(self):
+        path = self.save(b"\n\n" + pdf_bytes("Paging notes"))
+
+        self.assertEqual(load_pdf(path)[0]["text"], "Paging notes")
+
+    def test_corrupted_pdf_is_still_rejected(self):
+        for content in (
+            b"not a pdf", pdf_bytes("Paging notes")[:150]
+        ):
+            with self.subTest(content[:9]), self.assertRaises(ValueError):
+                load_pdf(self.save(content))
+
+    def test_pdf_with_empty_password_is_read(self):
+        path = self.save(self.encrypted(""))
+
+        self.assertEqual(load_pdf(path)[0]["text"], "Paging notes")
+
+    def test_pdf_with_real_password_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "password-protected"):
+            load_pdf(self.save(self.encrypted("secret")))
+
+    def test_pdf_size_and_page_limits(self):
+        path = self.save(pdf_bytes("One", "Two", "Three"))
+
+        with patch("src.document_loader.MAX_PDF_PAGES", 2):
+            with self.assertRaisesRegex(ValueError, "3 pages"):
+                load_pdf(path)
+
+        with patch("src.document_loader.MAX_PDF_SIZE_MB", 0.0001):
+            with self.assertRaisesRegex(ValueError, "larger than"):
+                load_pdf(path)
+
+    # ---------------- Questions and settings ----------------
+
+    def test_overlong_question_is_rejected_before_any_work(self):
+        import app
+
+        with patch.object(app.rag, "retrieve") as mock_retrieve:
+            question, shown, history = app.chat_with_documents(
+                "a" * (MAX_QUESTION_LENGTH + 1), []
+            )
+
+        mock_retrieve.assert_not_called()
+        self.assertIn("Please shorten", shown[-1]["content"])
+        self.assertEqual(len(question), MAX_QUESTION_LENGTH + 1)
+        self.assertEqual(history, [])
+
+    def test_settings_validation(self):
+        cases = {
+            ("KEEP_ALIVE", "1h30m"): True,
+            ("KEEP_ALIVE", "-1m"): True,
+            ("KEEP_ALIVE", "banana"): False,
+            ("KEEP_ALIVE", "30"): False,
+            ("TOP_K", "6"): True,
+            ("TOP_K", "500"): False,
+            ("MAX_PDF_PAGES", "0"): False
+        }
+
+        # Validation runs on import, so each case needs a new process.
+        processes = {
+            case: subprocess.Popen(
+                [sys.executable, "-c", "import config"],
+                cwd=PROJECT_ROOT,
+                env={**os.environ, case[0]: case[1]},
+                stderr=subprocess.PIPE
+            )
+            for case in cases
+        }
+
+        for case, process in processes.items():
+            process.communicate()
+
+            with self.subTest(case):
+                self.assertEqual(process.returncode == 0, cases[case])
+
+    # ---------------- Privacy ----------------
+
+    def test_tests_do_not_use_the_real_database(self):
+        import config
+
+        self.assertEqual(
+            Path(config.CHROMA_PATH), Path(TEST_DATABASE).resolve()
+        )
+
+    def test_usage_reporting_is_disabled(self):
+        import app
+        from gradio.analytics import analytics_enabled
+
+        self.assertFalse(analytics_enabled())
+        self.assertFalse(app.demo.analytics_enabled)
+
+    def test_pdf_text_and_answers_cannot_embed_images(self):
+        import app
+
+        attack = (
+            "![x](http://evil.example/a.png) "
+            "<img src=http://evil.example/b.png>"
+        )
+
+        with patch.object(app.rag, "answer", return_value={
+            "answer": f"**Bold** fact [C1]. {attack}",
+            "citations": [{
+                "citation_id": "C1", "excerpt": attack, "similarity": 90.0,
+                "sources": [{
+                    "source": "![x](y).pdf", "document_id": "d", "page": 1
+                }]
+            }]
+        }):
+            content = app.chat_with_documents("Question?", [])[1][-1][
+                "content"
+            ]
+
+        self.assertNotIn("<img", content)
+        self.assertNotIn("![", content)
+        self.assertIn("**Bold** fact [C1].", content)
+
+    def test_escaped_text_still_reads_the_same(self):
+        import app
+
+        for text in (
+            "5 * 3 < 20 & [a_b] costs $4 #1 `x` C:\\dir",
+            "See http://a_b.example/x.png or www.example.com",
+            "1. First", "- item", "# Heading"
+        ):
+            with self.subTest(text):
+                shown = re.sub(r"\\(.)", r"\1", app.show_as_text(text))
+                self.assertEqual(app.html.unescape(shown), text)
+
+    def test_ordinary_text_is_not_cluttered_with_escapes(self):
+        """The copy button copies the raw message."""
+
+        import app
+
+        text = "The head moves (slowly). It's a 3.5-inch disk, isn't it?"
+
+        self.assertEqual(app.show_as_text(text), text)
+
+    def upload(self, path, **ingest):
+        """Process one file as if Gradio had stored it in self.folder."""
+
+        import app
+
+        with patch.object(app.rag, "ingest_pdf", **ingest), patch.object(
+            app, "get_upload_folder", return_value=str(self.folder)
+        ):
+            return app.process_documents([str(path)])[0]
+
+    def test_upload_copy_is_deleted_after_indexing(self):
+        path = self.save(b"x")
+
+        message = self.upload(path, return_value={
+            "status": "success", "source": "notes.pdf",
+            "pages_processed": 1, "chunks_created": 1, "document_id": "d"
+        })
+
+        self.assertIn("Successfully processed", message)
+        self.assertFalse(path.exists())
+
+    def test_failed_upload_is_kept_for_a_retry(self):
+        import app
+
+        path = self.save(b"x")
+        message = self.upload(path, side_effect=ValueError("Broken"))
+
+        self.assertIn("Failed", message)
+        self.assertEqual(
+            app.remaining_files([str(path), str(self.folder / "gone.pdf")])[
+                "value"
+            ],
+            [str(path)]
+        )
+
+    def test_files_outside_the_upload_folder_are_never_deleted(self):
+        import app
+
+        path = self.save(b"x")
+
+        with tempfile.TemporaryDirectory() as uploads, patch.object(
+            app, "get_upload_folder", return_value=uploads
+        ):
+            app.discard_upload(path)
+
+        self.assertTrue(path.exists())
+
+    # ---------------- Documentation ----------------
+
+    def test_readme_images_match_the_names_stored_in_git(self):
+        """macOS ignores capitalization in file names; GitHub does not."""
+
+        listing = subprocess.run(
+            ["git", "ls-files", "docs"],
+            cwd=PROJECT_ROOT, capture_output=True, text=True
+        )
+
+        if listing.returncode or not listing.stdout:
+            self.skipTest("Not a Git checkout")
+
+        readme = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+        images = re.findall(r"!\[[^\]]*\]\((docs/[^)]+)\)", readme)
+
+        self.assertTrue(images)
+        self.assertLessEqual(set(images), set(listing.stdout.split()))
 
 
 if __name__ == "__main__":

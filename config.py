@@ -1,5 +1,6 @@
 
 import os
+import re
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -141,8 +142,48 @@ SIMILARITY_THRESHOLD = get_float(
 
 
 # ============================================================
+# INPUT LIMITS
+# ============================================================
+
+# Characters. A longer question would crowd out the evidence.
+MAX_QUESTION_LENGTH = get_integer(
+    "MAX_QUESTION_LENGTH",
+    2000
+)
+
+MAX_PDF_SIZE_MB = get_integer(
+    "MAX_PDF_SIZE_MB",
+    100
+)
+
+MAX_PDF_PAGES = get_integer(
+    "MAX_PDF_PAGES",
+    2000
+)
+
+
+# ============================================================
 # CONFIGURATION VALIDATION
 # ============================================================
+
+for limit_name, limit_value in (
+    ("MAX_QUESTION_LENGTH", MAX_QUESTION_LENGTH),
+    ("MAX_PDF_SIZE_MB", MAX_PDF_SIZE_MB),
+    ("MAX_PDF_PAGES", MAX_PDF_PAGES)
+):
+    if limit_value <= 0:
+        raise ValueError(
+            f"{limit_name} must be greater than zero."
+        )
+
+# Ollama reads durations such as "30m", "1h30m" or "-1m" (forever).
+if not re.fullmatch(
+    r"0|-?(?:\d+(?:\.\d+)?(?:ms|s|m|h))+",
+    KEEP_ALIVE
+):
+    raise ValueError(
+        "KEEP_ALIVE must be a duration such as 30m, 1h or 0."
+    )
 
 if CHUNK_SIZE <= 0:
     raise ValueError(
@@ -168,6 +209,21 @@ if not 0 < MAX_ANSWER_TOKENS < CONTEXT_WINDOW:
     raise ValueError(
         "MAX_ANSWER_TOKENS must be greater than zero "
         "and smaller than CONTEXT_WINDOW."
+    )
+
+# Ollama silently cuts prompts that do not fit. Estimate three characters
+# per token, 1500 tokens of instructions and two extra passages for
+# questions with several parts.
+if (
+    (CHUNK_SIZE * (TOP_K + 2) + MAX_QUESTION_LENGTH) / 3
+    + 1500
+    + MAX_ANSWER_TOKENS
+    > CONTEXT_WINDOW
+):
+    raise ValueError(
+        "TOP_K, CHUNK_SIZE, MAX_QUESTION_LENGTH and MAX_ANSWER_TOKENS "
+        "do not fit into CONTEXT_WINDOW. Lower them or raise "
+        "CONTEXT_WINDOW."
     )
 
 if not 0.0 <= SIMILARITY_THRESHOLD <= 1.0:

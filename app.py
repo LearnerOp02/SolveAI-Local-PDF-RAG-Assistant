@@ -1,6 +1,16 @@
-import gradio as gr
-
+import html
+import os
+import re
 from pathlib import Path
+
+# Gradio reads this on import. Without it, every start reports usage
+# data and looks up the public IP address.
+os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
+
+import gradio as gr
+from gradio.utils import get_upload_folder
+
+from config import MAX_PDF_SIZE_MB
 from src.rag_pipeline import RAGPipeline
 
 
@@ -56,6 +66,39 @@ def get_user_error_message(error):
         "An unexpected error occurred. "
         "Please check the application Terminal for details."
     )
+
+
+# ============================================================
+# SAFE DISPLAY OF UNTRUSTED TEXT
+# ============================================================
+
+def show_as_text(text):
+    """
+    Escape text from a PDF so that the chat displays it literally.
+
+    Otherwise a PDF could contain an image link that makes the browser
+    contact a server as soon as the passage is shown.
+    """
+
+    escaped = html.escape(str(text), quote=False)
+    escaped = re.sub(r"([\\`*_\[\]~$|])", r"\\\1", escaped)
+
+    # Markers that only matter at the start: headings, quotes and lists.
+    escaped = re.sub(r"^(\s*)([#+-])", r"\1\\\2", escaped)
+    escaped = re.sub(r"^(\s*\d+)([.)])", r"\1\\\2", escaped)
+
+    # Web addresses would become links, which ignore the escapes above.
+    escaped = escaped.replace("://", "&#58;//")
+
+    return re.sub(r"\bwww\.", "www&#46;", escaped, flags=re.IGNORECASE)
+
+
+def disable_embeds(answer):
+    """Keep an answer's formatting, but no images or HTML."""
+
+    answer = re.sub(r"<(?=[A-Za-z/!?])", "&lt;", answer)
+
+    return answer.replace("![", "!\\[")
 
 
 # ============================================================
@@ -116,7 +159,7 @@ def get_document_list():
         for index, document in enumerate(documents, start=1):
 
             output.append(
-                f"**{index}. {document['source']}**\n"
+                f"**{index}. {show_as_text(document['source'])}**\n"
                 f"- Document ID: `{document['document_id'][:16]}`\n"
                 f"- Pages: {document['pages']}\n"
                 f"- Chunks: {document['chunks']}\n"
@@ -168,6 +211,33 @@ def refresh_all_documents():
 # PDF UPLOAD AND PROCESSING
 # ============================================================
 
+def discard_upload(file_path):
+    """
+    Delete Gradio's copy of an indexed PDF.
+
+    Its text is in the database, and deleting the document there should
+    not leave the file behind. Files elsewhere are never touched.
+    """
+
+    try:
+        path = Path(str(file_path)).resolve()
+        uploads = Path(get_upload_folder()).resolve()
+
+        if uploads in path.parents:
+            path.unlink()
+
+    except OSError as error:
+        print(f"Could not remove the uploaded copy: {error}")
+
+
+def remaining_files(files):
+    """Keep only failed uploads selected, so they can be retried."""
+
+    remaining = [path for path in files or [] if Path(path).is_file()]
+
+    return gr.update(value=remaining or None, interactive=True)
+
+
 def process_documents(files):
 
     if not files:
@@ -203,13 +273,14 @@ def process_documents(files):
                 raise ValueError("Only PDF files are supported.")
 
             result = rag.ingest_pdf(file_path)
+            discard_upload(file_path)
 
             if result["status"] == "duplicate":
 
                 duplicates += 1
 
                 messages.append(
-                    f"**Duplicate detected: {result['source']}**\n"
+                    f"**Duplicate detected: {show_as_text(result['source'])}**\n"
                     "- This PDF is already indexed.\n"
                     "- No additional embeddings were generated."
                 )
@@ -219,7 +290,7 @@ def process_documents(files):
                 successful += 1
 
                 messages.append(
-                    f"**Successfully processed: {result['source']}**\n"
+                    f"**Successfully processed: {show_as_text(result['source'])}**\n"
                     f"- Pages: {result['pages_processed']}\n"
                     f"- Chunks: {result['chunks_created']}\n"
                     f"- Document ID: `{result['document_id'][:16]}`"
@@ -232,7 +303,7 @@ def process_documents(files):
             print(f"Upload error ({filename}): {error}")
 
             messages.append(
-                f"**Failed: {filename}**\n"
+                f"**Failed: {show_as_text(filename)}**\n"
                 f"- {get_user_error_message(error)}"
             )
 
@@ -280,7 +351,7 @@ def delete_document(document_id):
         if not selected_document:
             raise ValueError("The selected document was not found.")
 
-        source = selected_document["source"]
+        source = show_as_text(selected_document["source"])
 
         deleted_count = rag.vector_store.delete_by_document_id(
             document_id
@@ -342,7 +413,7 @@ def chat_with_documents(question, chat_history):
             chat_history=history
         )
 
-        answer = result["answer"]
+        answer = disable_embeds(result["answer"])
         citations = result.get("citations", [])
 
         if citations:
@@ -361,7 +432,7 @@ def chat_with_documents(question, chat_history):
                     f"\n### Citation [{citation_id}]\n"
                     f"**Retrieval similarity:** {similarity:.2f}%\n\n"
                     f"**Supporting passage:**\n\n"
-                    f"> {excerpt.strip()}\n"
+                    f"> {show_as_text(excerpt.strip())}\n"
                 )
 
                 citation_lines.append("\n**Source documents:**")
@@ -373,7 +444,7 @@ def chat_with_documents(question, chat_history):
                     if document_id:
 
                         citation_lines.append(
-                            f"- **{source['source']}** "
+                            f"- **{show_as_text(source['source'])}** "
                             f"(ID: `{document_id[:8]}`) "
                             f"— Page {source['page']}"
                         )
@@ -381,7 +452,7 @@ def chat_with_documents(question, chat_history):
                     else:
 
                         citation_lines.append(
-                            f"- **{source['source']}** "
+                            f"- **{show_as_text(source['source'])}** "
                             f"— Page {source['page']}"
                         )
 
@@ -530,6 +601,12 @@ footer { display: none !important; }
 
 # Added through `head` because Gradio rewrites selectors inside `css` media
 # queries, which stops rules aimed at the outer container from matching.
+# Second line of defence: the browser itself refuses remote images.
+IMAGE_POLICY = (
+    '<meta http-equiv="Content-Security-Policy" '
+    'content="img-src \'self\' data: blob:; media-src \'self\' data: blob:">'
+)
+
 MOBILE_CSS = """<style>
 @media (max-width: 640px) {
     body .gradio-container { padding: 10px !important; }
@@ -586,7 +663,10 @@ with gr.Blocks(
     title="SolveAI - Local Document Assistant",
     theme=THEME,
     css=CSS,
-    head=MOBILE_CSS,
+    head=IMAGE_POLICY + MOBILE_CSS,
+    analytics_enabled=False,
+    # Remove abandoned uploads after a day.
+    delete_cache=(3600, 86400),
     js="() => { document.body.classList.add('dark'); }",
 ) as demo:
 
@@ -718,7 +798,7 @@ with gr.Blocks(
         outputs=[upload_status, upload_list, manage_list,
                  manage_status, dropdown],
     ).then(get_database_status, outputs=home_status
-    ).then(lambda: gr.update(interactive=True), outputs=files
+    ).then(remaining_files, inputs=files, outputs=files
     ).then(has_files, inputs=files, outputs=process)
 
     refresh.click(
@@ -749,4 +829,9 @@ with gr.Blocks(
 
 
 if __name__ == "__main__":
-    demo.launch(server_name="127.0.0.1", server_port=7860, inbrowser=True)
+    demo.launch(
+        server_name="127.0.0.1",
+        server_port=7860,
+        inbrowser=True,
+        max_file_size=f"{MAX_PDF_SIZE_MB}mb",
+    )
