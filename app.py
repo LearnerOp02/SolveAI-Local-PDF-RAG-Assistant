@@ -683,6 +683,9 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .message h3 { font-size: 15px; }
 .prose blockquote { border-left: 2px solid var(--accent); padding-left: 12px; }
 
+/* "Clear conversation" asks first, so hide the chat's own trash icon. */
+#chatbot button[aria-label="Clear"] { display: none !important; }
+
 /* Sources, folded until opened */
 details.source { border: 1px solid var(--line); border-radius: 10px;
     padding: 0 12px; margin: 6px 0; font-size: 14px; }
@@ -890,13 +893,9 @@ PAGE_SCRIPT = """() => {
 
 with gr.Blocks(
     title="SolveAI - Local Document Assistant",
-    theme=THEME,
-    css=CSS,
-    head=IMAGE_POLICY + MOBILE_CSS,
     analytics_enabled=False,
     # Remove abandoned uploads after a day.
     delete_cache=(3600, 86400),
-    js=PAGE_SCRIPT,
 ) as demo:
 
     gr.HTML('<div id="brand"><h1>SolveAI</h1>'
@@ -927,9 +926,11 @@ with gr.Blocks(
                 chatbot = gr.Chatbot(
                     elem_id="chatbot",
                     label="Conversation",
-                    type="messages",
                     height="55dvh",
-                    show_copy_button=True,
+                    buttons=["copy"],
+                    # The page script decides where the chat scrolls to.
+                    autoscroll=False,
+                    allow_tags=False,
                     placeholder="### What would you like to know?\n"
                                 "Upload a PDF first, then ask below or pick a starter.",
                 )
@@ -1070,10 +1071,27 @@ with gr.Blocks(
     ).then(chat_empty_state, outputs=[starter_row, no_documents])
 
 
+# Settings of the page that Gradio takes when the server starts.
+LAUNCH_OPTIONS = {
+    "theme": THEME,
+    "css": CSS,
+    "head": IMAGE_POLICY + MOBILE_CSS,
+    "js": PAGE_SCRIPT,
+    "max_file_size": f"{MAX_PDF_SIZE_MB}mb",
+    # Gradio would otherwise keep every question and answer in the browser.
+    "run_history": False,
+    "footer_links": ["api", "gradio"],
+    # Extra servers and install features that SolveAI does not use.
+    "ssr_mode": False,
+    "mcp_server": False,
+    "pwa": False,
+}
+
+
 if __name__ == "__main__":
     demo.launch(
         server_name="127.0.0.1",
         server_port=7860,
         inbrowser=True,
-        max_file_size=f"{MAX_PDF_SIZE_MB}mb",
+        **LAUNCH_OPTIONS,
     )

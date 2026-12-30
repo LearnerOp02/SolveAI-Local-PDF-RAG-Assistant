@@ -295,7 +295,7 @@ The virtual environment, private environment configuration and local database fi
 
 Before installing SolveAI, ensure you have:
 
-- Python 3.9 or later.
+- Python 3.10 or later (tested with 3.12).
 - Ollama installed.
 - Git installed.
 - Sufficient disk space for language models and indexed documents.
@@ -320,7 +320,7 @@ cd SolveAI-Local-PDF-RAG-Assistant
 ### 2. Create a virtual environment
 
 ```bash
-python3 -m venv venv
+python3.12 -m venv .venv
 ```
 
 Activate the environment.
@@ -328,13 +328,13 @@ Activate the environment.
 **macOS / Linux**
 
 ```bash
-source venv/bin/activate
+source .venv/bin/activate
 ```
 
 **Windows**
 
 ```powershell
-venv\Scripts\activate
+.venv\Scripts\activate
 ```
 
 ### 3. Install dependencies

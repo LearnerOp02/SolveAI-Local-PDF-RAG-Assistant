@@ -1,10 +1,6 @@
-# Core application
-gradio==4.44.1
+# Core application (Python 3.10 or newer)
+gradio==6.34.0
 chromadb==1.5.9
 ollama==0.6.5
-pypdf==6.21.4
-python-dotenv==1.2.1
-
-# Compatibility pins
-huggingface_hub==0.36.2
-pydantic==2.10.6
+pypdf==7.4.2
+python-dotenv==1.2.5

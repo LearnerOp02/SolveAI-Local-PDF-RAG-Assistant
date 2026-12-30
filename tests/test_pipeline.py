@@ -3982,6 +3982,12 @@ class TestInputSafety(unittest.TestCase):
             Path(config.CHROMA_PATH), Path(TEST_DATABASE).resolve()
         )
 
+    def test_browser_keeps_no_history_of_questions(self):
+        import app
+
+        self.assertFalse(app.LAUNCH_OPTIONS["run_history"])
+        self.assertIn("Content-Security-Policy", app.LAUNCH_OPTIONS["head"])
+
     def test_usage_reporting_is_disabled(self):
         import app
         from gradio.analytics import analytics_enabled
