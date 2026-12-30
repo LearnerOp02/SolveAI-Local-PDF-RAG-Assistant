@@ -23,6 +23,8 @@ from src.document_loader import load_pdf
 from src.text_splitter import split_text
 from src.vector_store import VectorStore
 from src.rag_pipeline import RAGPipeline
+from src.topics import drop_other_topics, find_heading, named_topics
+from src.overview import is_overview_question, sample_passages
 from src.embeddings import (
     generate_embeddings,
     generate_query_embedding
@@ -3404,6 +3406,231 @@ class TestResponseOptimization(unittest.TestCase):
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+SCAN_PAGE = (
+    "Advantages-\nIt does not lead to starvation.\nDisadvantages-\n"
+    "It causes long waiting time for cylinders just visited.\n"
+    "SCAN Disk Scheduling Algorithm-\n40 Lecture: Disk Scheduling"
+)
+SSTF_PAGE = (
+    "SSTF Disk Scheduling Algorithm-\n32\nDisadvantages-\n"
+    "Requests far from the head might starve."
+)
+CSCAN_PAGE = (
+    "It causes more seek movements than the SCAN Algorithm.\n"
+    "C-SCAN Disk Scheduling Algorithm-\n47 Lecture: CSCAN"
+)
+
+
+class TestTopics(unittest.TestCase):
+    """Titles of passages, and keeping similar topics apart."""
+
+    def keep(self, question, *pages):
+        passages = [{"text": page} for page in pages]
+
+        return [item["text"] for item in drop_other_topics(question, passages)]
+
+    def test_heading_at_the_top_or_bottom_of_a_page(self):
+        cases = {
+            SSTF_PAGE: "SSTF Disk Scheduling Algorithm",
+            SCAN_PAGE: "SCAN Disk Scheduling Algorithm",
+            "RAID(Con.)\n80\nSeveral disks work together.": "RAID(Con.)",
+            "a sentence that just runs on and on.": None,
+            "Head at 53 98 183 37 122": None,
+            "Advantages-\nit is simple.": None
+        }
+
+        for text, heading in cases.items():
+            with self.subTest(text[:30]):
+                self.assertEqual(find_heading(text), heading)
+
+    def test_named_topics(self):
+        self.assertEqual(named_topics("C-SCAN Disk Scheduling"), {"C-SCAN"})
+        self.assertEqual(named_topics("CHAPTER OBJECTIVES"), set())
+        self.assertEqual(named_topics(None), set())
+
+    def test_passages_about_other_topics_are_dropped(self):
+        pages = (SSTF_PAGE, SCAN_PAGE, CSCAN_PAGE)
+
+        self.assertEqual(
+            self.keep("What are the disadvantages of sstf?", *pages),
+            [SSTF_PAGE]
+        )
+        self.assertEqual(
+            self.keep("What are the disadvantages of SCAN?", *pages),
+            [SCAN_PAGE]
+        )
+        self.assertEqual(
+            self.keep("What is C-SCAN?", *pages), [CSCAN_PAGE]
+        )
+
+    def test_comparisons_and_unknown_topics_keep_everything(self):
+        pages = (SSTF_PAGE, SCAN_PAGE)
+
+        for question in (
+            "How does SSTF differ from SCAN?",
+            "Is SSTF better than the other algorithms?",
+            "What is paging?",
+            # An ordinary word unless written as a name.
+            "Why should we scan the disk?"
+        ):
+            with self.subTest(question):
+                self.assertEqual(self.keep(question, *pages), list(pages))
+
+
+class TestOverview(unittest.TestCase):
+    """Questions about the documents as a whole."""
+
+    def setUp(self):
+        self.pipeline = RAGPipeline.__new__(RAGPipeline)
+        self.pipeline.vector_store = MagicMock()
+        self.pipeline.vector_store.all_chunks.return_value = [
+            (
+                f"Topic {page} explains one part of operating systems in "
+                "enough words to count as a real passage of the notes, "
+                "with several more words added to make it long enough.",
+                {"source": "os.pdf", "document_id": "d", "page": page}
+            )
+            for page in range(1, 41)
+        ]
+
+    def test_which_questions_are_about_the_whole_document(self):
+        for question in (
+            "Summarize the key points.",
+            "Explain the main concept in simple terms.",
+            "What are the important techniques?",
+            "Give me a summary of this PDF"
+        ):
+            with self.subTest(question):
+                self.assertTrue(is_overview_question(question))
+
+        for question in (
+            "Summarize the SSTF algorithm",
+            "What are the important techniques of RAID?",
+            "What is seek time?"
+        ):
+            with self.subTest(question):
+                self.assertFalse(is_overview_question(question))
+
+    def test_samples_cover_every_part_of_every_document(self):
+        chunks = self.pipeline.vector_store.all_chunks() + [
+            (
+                "A second file about networking with plenty of words so that "
+                "it is treated as prose by the sampler and not a title, "
+                "since short slides are skipped on purpose.",
+                {"source": "net.pdf", "document_id": "e", "page": 1}
+            )
+        ]
+
+        passages = sample_passages(chunks, 8)
+        pages = [item["sources"][0]["page"] for item in passages[:-1]]
+
+        self.assertEqual(passages[-1]["sources"][0]["source"], "net.pdf")
+        self.assertLess(pages[0], 11)
+        self.assertGreater(pages[-1], 30)
+
+    def test_exercises_and_title_slides_are_not_sampled(self):
+        passages = sample_passages([
+            ("Previous Year Questions " + "explain this topic " * 20,
+             {"source": "a.pdf", "page": 1}),
+            ("Unit 6 Disk", {"source": "a.pdf", "page": 2}),
+            ("Paging divides memory into frames " * 6,
+             {"source": "a.pdf", "page": 3})
+        ], 3)
+
+        self.assertEqual(
+            [item["sources"][0]["page"] for item in passages], [3]
+        )
+
+    def test_summary_uses_samples_and_lists_only_cited_passages(self):
+        with patch.object(self.pipeline, "retrieve") as mock_retrieve, patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value=reply(
+                "Topic 1 explains operating systems [C1]."
+            )
+        ) as mock_chat:
+            result = self.pipeline.answer("Summarize the key points.")
+
+        mock_retrieve.assert_not_called()
+        mock_chat.assert_called_once()
+        self.assertEqual(
+            [item["citation_id"] for item in result["citations"]], ["C1"]
+        )
+        self.assertIsNone(result["citations"][0]["similarity"])
+
+    def test_numbering_lines_are_not_treated_as_citations(self):
+        with patch(
+            "src.rag_pipeline.ollama.chat",
+            return_value=reply(
+                "- Each topic explains operating systems.\n- [C9]\n"
+                "- Each topic is a real passage of the notes.\n[C8][C7]"
+            )
+        ):
+            result = self.pipeline.answer("Summarize the key points.")
+
+        self.assertNotRegex(result["answer"], r"(?m)^[-\s]*\[C\d+\]")
+        self.assertEqual(result["answer"].count("\n"), 1)
+
+    def test_long_runs_of_citations_are_shortened(self):
+        for answer, expected in (
+            ("A [C1][C2][C3][C4][C5].", "A [C1][C2][C3]."),
+            ("A [C1], [C2], [C3], and [C4].", "A [C1], [C2], [C3]."),
+            ("A [C1][C2].", "A [C1][C2].")
+        ):
+            with self.subTest(answer):
+                self.assertEqual(
+                    RAGPipeline._limit_citations(answer), expected
+                )
+
+    def test_summary_is_shown_without_a_similarity_score(self):
+        import app
+
+        with patch.object(app.rag, "answer", return_value={
+            "answer": "Paging [C1].",
+            "citations": [{
+                "citation_id": "C1", "excerpt": "Paging", "similarity": None,
+                "sources": [{"source": "a.pdf", "page": 1}]
+            }]
+        }):
+            content = app.chat_with_documents("Summarize", [])[1][-1][
+                "content"
+            ]
+
+        self.assertIn("Supporting passage", content)
+        self.assertNotIn("similarity", content)
+
+
+class TestMissingDetails(unittest.TestCase):
+    """Do not let the model make up a detail the documents never mention."""
+
+    def test_claims_about_an_unmentioned_detail_are_removed(self):
+        pipeline = RAGPipeline.__new__(RAGPipeline)
+        citations = [{"excerpt": "RAID 5 uses less redundancy."}]
+        details = pipeline._missing_details(
+            "What is the cost of RAID?", citations
+        )
+
+        answer = pipeline._remove_claims_about(
+            "RAID uses disks. This raises the initial cost [C1].", details
+        )
+
+        self.assertEqual(
+            answer,
+            "The uploaded documents do not mention cost.\n\nRAID uses disks."
+        )
+        self.assertEqual(
+            pipeline._remove_claims_about("It is expensive.", details),
+            "The uploaded documents do not mention cost."
+        )
+
+    def test_mentioned_details_are_left_alone(self):
+        self.assertEqual(
+            RAGPipeline._missing_details(
+                "How much does it cost?", [{"excerpt": "Low price media."}]
+            ),
+            []
+        )
 
 
 def pdf_bytes(*page_texts):

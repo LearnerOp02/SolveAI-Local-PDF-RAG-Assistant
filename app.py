@@ -428,9 +428,15 @@ def chat_with_documents(question, chat_history):
                 excerpt = citation["excerpt"]
                 similarity = citation["similarity"]
 
+                # Passages sampled for an overview were not searched for.
+                score = (
+                    "" if similarity is None
+                    else f"**Retrieval similarity:** {similarity:.2f}%\n\n"
+                )
+
                 citation_lines.append(
                     f"\n### Citation [{citation_id}]\n"
-                    f"**Retrieval similarity:** {similarity:.2f}%\n\n"
+                    f"{score}"
                     f"**Supporting passage:**\n\n"
                     f"> {show_as_text(excerpt.strip())}\n"
                 )

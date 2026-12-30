@@ -98,6 +98,41 @@ CASES = [
      ["How much does a RAID system cost in dollars?"], "REFUSE"),
 ]
 
+# Harder cases: whole-document questions and topics that are easy to mix up.
+BROAD = [["schedul"], ["raid"], ["swap"],
+         ["magnetic", "platter", "secondary storage", "disk structure"],
+         ["tertiary", "stable storage", "format", "boot"]]
+
+CASES += [
+    ("quality", "summary", ["Summarize the key points."], BROAD),
+    ("quality", "main-concept",
+     ["Explain the main concept in simple terms."],
+     [["disk"], ["schedul"], ["storage"]]),
+    ("quality", "techniques", ["What are the important techniques?"],
+     [["schedul"], ["raid", "stripi", "mirror"], ["swap", "format"]]),
+    ("quality", "sstf-only", ["What are the disadvantages of SSTF?"],
+     [["overhead"], ["starv"]]),
+    ("quality", "scan-only", ["What are the disadvantages of SCAN?"],
+     [["waiting"], ["end of the disk"]]),
+    ("quality", "fcfs-only", ["What are the disadvantages of FCFS?"],
+     [["seek time"], ["inefficient"]]),
+    ("quality", "sstf-follow-up",
+     ["Explain the SSTF algorithm.", "What are its disadvantages?"],
+     [["starv"]]),
+    ("quality", "cost-follow-up", ["What is RAID?", "What about its cost?"],
+     "REFUSE"),
+]
+
+# Statements that belong to a different topic than the one asked about.
+WRONG = {
+    "sstf-only": ["just visited", "end of the disk", "seek movements"],
+    "sstf-follow-up": ["just visited", "end of the disk", "seek movements"],
+    "scan-only": ["overhead of finding", "seek movements"],
+    "fcfs-only": ["just visited", "overhead of finding", "starve"],
+    "cost-follow-up": ["increase the", "more expensive", "initial cost",
+                       "add to the cost", "higher cost"],
+}
+
 REFUSAL = re.compile(
     r"couldn't find|could not find|not (?:\w+ ){0,3}(?:provide|mention|"
     r"contain|specif|include|state|available|address|cover|found|give|"
@@ -137,7 +172,7 @@ def citation_coverage(answer, valid):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", help="write detailed results as JSON")
-    parser.add_argument("--set", choices=["dev", "held-out", "fresh"])
+    parser.add_argument("--set", choices=["dev", "held-out", "fresh", "quality"])
     parser.add_argument("--case", action="append",
                         help="run only this case; may be repeated")
     parser.add_argument("--repeat", type=int, default=1)
@@ -210,15 +245,18 @@ def run(args):
                     re.findall(r"C\d+", answer))),
                 "coverage": round(citation_coverage(answer, valid), 2),
                 "failed": not results, "answer": answer,
+                "wrong": sum(phrase in answer.lower()
+                             for phrase in WRONG.get(name, [])),
             })
             row = rows[-1]
             print(f"{group:9}{name:20}{row['seconds']:7.2f}s "
                   f"calls={row['llm_calls']} in={row['prompt_tokens']:5} "
                   f"out={row['output_tokens']:4} facts={row['facts']:.2f} "
-                  f"cited={row['cited']} coverage={row['coverage']:.2f}",
+                  f"cited={row['cited']} coverage={row['coverage']:.2f} "
+                  f"wrong={row['wrong']}",
                   flush=True)
 
-    for group in ("dev", "held-out", "fresh"):
+    for group in ("dev", "held-out", "fresh", "quality"):
         chosen = [r for r in rows if r["set"] == group]
         if not chosen:
             continue
@@ -231,6 +269,8 @@ def run(args):
               f"/{len(answerable)} | "
               f"sentences cited "
               f"{statistics.mean(r['coverage'] for r in answerable):.0%} | "
+              f"wrong-topic statements "
+              f"{sum(r['wrong'] for r in chosen)} | "
               f"failures {sum(r['failed'] for r in chosen)}")
 
     if args.output:

@@ -18,6 +18,12 @@ from config import (
 )
 from src.document_loader import load_pdf
 from src.text_splitter import split_text
+from src.overview import (
+    EXCERPT_LENGTH,
+    is_overview_question,
+    sample_passages
+)
+from src.topics import drop_other_topics
 from src.embeddings import (
     generate_embeddings,
     generate_query_embedding
@@ -66,6 +72,19 @@ summarise summarize summary technique techniques term terms type types use
 used uses work works worse worst both again above same
 """.split())
 
+# Most passages sampled for a question about the documents as a whole.
+OVERVIEW_PASSAGES = 14
+
+# Details a question may ask for that documents often do not contain. Each
+# group lists ways of saying the same thing.
+ASKABLE_DETAILS = (
+    ("cost", ("cost", "price", "expensive", "cheap", "dollar", "rupee",
+              "afford")),
+    ("inventor", ("inventor", "invented", "founder", "creator", "author")),
+    ("release date", ("released", "release", "launched", "invented in",
+                      "introduced in"))
+)
+
 QUESTION_WORDS = (
     "what|why|how|when|where|which|who|is|are|can|does|do|"
     "explain|describe|define|compare|list|give|summari[sz]e"
@@ -77,6 +96,12 @@ LIMITATION_PATTERN = re.compile(
     r"\b(?:document|passage|evidence|context|information|"
     r"provided|mention|specif|detail)",
     re.IGNORECASE
+)
+
+# A line holding nothing but citations.
+CITATION_ONLY_LINE = re.compile(
+    r"^[ \t]*(?:[-*+][ \t]*)?(?:\[C\d+\][ \t,]*)+\n?",
+    re.MULTILINE
 )
 
 # Openings of sentences that comment on facts instead of stating them.
@@ -181,6 +206,22 @@ Check silently before answering:
 - Every part of the original question has been addressed.
 - Every factual claim is supported by retrieved passages.
 """.strip()
+
+OVERVIEW_REQUIREMENTS = """
+The passages are samples taken evenly from start to end of the documents.
+Answer the question with a short overview of the documents as a whole:
+- Write 5 to 7 bullet points, one for each main subject.
+- Spread them over the whole range of passages, from the first to the last.
+- Each bullet is one plain sentence in your own words saying what the
+  documents teach about that subject, and ends on the same line with the
+  citation of the passage it came from.
+- Citations name passages. Never use them to number the bullets.
+- Do not go through the passages one by one, and do not add headings, an
+  introduction or a conclusion.
+""".strip()
+
+# A short overview needs far less than a detailed answer.
+OVERVIEW_TOKENS = 450
 
 ANSWER_REQUIREMENTS = """
 FINAL RESPONSE REQUIREMENTS:
@@ -742,7 +783,9 @@ Standalone search question:
             if new_source not in existing["sources"]:
                 existing["sources"].append(new_source)
 
-        return list(unique_chunks.values())[:limit]
+        return drop_other_topics(
+            question, list(unique_chunks.values())
+        )[:limit]
 
     def _search_passages(self, query, candidate_k):
         """Return the sufficiently similar passages for one query."""
@@ -883,7 +926,80 @@ Standalone search question:
             r"[\[(]?\bCitation\s+\[?(C\d+)\b\]?[\])]?", r"[\1]", answer
         )
 
-    def _apply_verification(self, question, answer, context, citations):
+    @staticmethod
+    def _limit_citations(answer, most=3):
+        """Shorten long runs of citations, which nobody can check."""
+
+        marker = r"(?:,? (?:and )?)?\[C\d+\]"
+
+        return re.sub(
+            rf"(\[C\d+\](?:{marker}){{{most - 1}}})(?:{marker})+",
+            r"\1",
+            answer
+        )
+
+    @staticmethod
+    def _missing_details(question, citations):
+        """Return requested details that no passage says anything about."""
+
+        def found(text, words):
+            return any(
+                re.search(rf"\b{word}s?\b", text, re.IGNORECASE)
+                for word in words
+            )
+
+        evidence = " ".join(citation["excerpt"] for citation in citations)
+
+        return [
+            (name, words)
+            for name, words in ASKABLE_DETAILS
+            if found(question, words) and not found(evidence, words)
+        ]
+
+    @staticmethod
+    def _remove_claims_about(answer, details):
+        """
+        Remove statements about details that the passages never mention,
+        and say that the documents do not cover them.
+        """
+
+        if not details:
+            return answer
+
+        words = [word for _, group in details for word in group]
+        claim = re.compile(
+            rf"\b(?:{'|'.join(words)})s?\b", re.IGNORECASE
+        )
+
+        lines = []
+
+        for line in answer.splitlines():
+            kept = [
+                sentence
+                for sentence in re.split(r"(?<=[.!?\]])\s+(?=[A-Z])", line)
+                if not claim.search(sentence)
+                or LIMITATION_PATTERN.search(sentence)
+            ]
+            text = " ".join(kept).rstrip()
+
+            if text.strip() or not line.strip():
+                lines.append(text)
+
+        names = " or ".join(name for name, _ in details)
+        notice = f"The uploaded documents do not mention {names}."
+        remaining = "\n".join(lines).strip()
+
+        if not remaining:
+            return notice
+
+        if LIMITATION_PATTERN.search(remaining):
+            return remaining
+
+        return f"{notice}\n\n{remaining}"
+
+    def _apply_verification(
+        self, question, answer, context, citations, allow_correction=True
+    ):
         """
         Make sure the answer is supported by the retrieved passages.
 
@@ -902,12 +1018,12 @@ Standalone search question:
             " ".join(citation["excerpt"] for citation in citations)
         )
 
-        if len(unsupported) * 2 > claims or any(
+        if allow_correction and (len(unsupported) * 2 > claims or any(
             not self._numbers(
                 self._strip_source_references(sentence)
             ) <= known_numbers
             for sentence in unsupported
-        ):
+        )):
             corrected = self._verify_generated_answer(
                 question=question,
                 generated_answer=answer,
@@ -1205,6 +1321,26 @@ comments about the verification.
     # Answer generation
     # --------------------------------------------------
 
+    def _sample_documents(self):
+        """Return passages covering all documents, and their headings."""
+
+        # Leave room for the instructions and the answer.
+        available = CONTEXT_WINDOW - MAX_ANSWER_TOKENS - 1800
+        limit = max(1, min(
+            OVERVIEW_PASSAGES,
+            available * 3 // (EXCERPT_LENGTH + 100)
+        ))
+
+        try:
+            chunks = self.vector_store.all_chunks()
+
+        except Exception as error:
+            raise RuntimeError(
+                f"Document retrieval failed: {error}"
+            ) from error
+
+        return sample_passages(chunks, limit)
+
     def answer(self, question, chat_history=None, top_k=TOP_K):
         """
         Generate an answer using retrieved PDF context
@@ -1233,15 +1369,22 @@ comments about the verification.
             max_messages=30
         )
 
-        retrieval_query = self.rewrite_query(
-            question,
-            full_history
-        )
+        overview = is_overview_question(question)
 
-        retrieved_chunks = self.retrieve(
-            retrieval_query,
-            top_k=top_k
-        )
+        if overview:
+            retrieval_query = question
+            retrieved_chunks = self._sample_documents()
+
+        else:
+            retrieval_query = self.rewrite_query(
+                question,
+                full_history
+            )
+
+            retrieved_chunks = self.retrieve(
+                retrieval_query,
+                top_k=top_k
+            )
 
         if not retrieved_chunks:
             return {
@@ -1300,8 +1443,9 @@ comments about the verification.
             citations.append({
                 "citation_id": citation_id,
                 "excerpt": normalized_text,
-                "similarity": round(
-                    item["similarity"] * 100, 2
+                "similarity": (
+                    None if item["similarity"] is None
+                    else round(item["similarity"] * 100, 2)
                 ),
                 "sources": citation_sources
             })
@@ -1318,7 +1462,7 @@ comments about the verification.
                 f"{retrieval_query})"
             )
 
-        if len(parts) > 1:
+        if len(parts) > 1 and not overview:
             question_text += (
                 "\n\nAnswer each of these parts briefly, in your own "
                 "words and without quoting:\n"
@@ -1328,10 +1472,14 @@ comments about the verification.
                 )
             )
 
+        requirements = (
+            OVERVIEW_REQUIREMENTS if overview else ANSWER_REQUIREMENTS
+        )
+
         user_prompt = (
             "RETRIEVED DOCUMENT EVIDENCE:\n\n"
             f"<document_context>\n{context}\n</document_context>\n\n"
-            f"{ANSWER_REQUIREMENTS}\n\n"
+            f"{requirements}\n\n"
             f"USER QUESTION:\n{question_text}"
         )
 
@@ -1345,7 +1493,8 @@ comments about the verification.
         # The rewritten question already carries the context. The latest
         # exchange is only needed when a follow-up was not rewritten.
         if (
-            retrieval_query == question
+            not overview
+            and retrieval_query == question
             and self._needs_query_rewriting(question)
         ):
             messages.extend(full_history[-2:])
@@ -1359,7 +1508,10 @@ comments about the verification.
             response = self._chat(
                 messages,
                 temperature=0.1,
-                max_tokens=MAX_ANSWER_TOKENS
+                max_tokens=(
+                    min(OVERVIEW_TOKENS, MAX_ANSWER_TOKENS)
+                    if overview else MAX_ANSWER_TOKENS
+                )
             )
 
             generated_answer = (
@@ -1383,11 +1535,24 @@ comments about the verification.
             for citation in citations
         }
 
+        # In overviews the model sometimes numbers its bullets as "[C1]",
+        # "[C2]" on lines of their own. Those are not citations.
+        if overview:
+            generated_answer = CITATION_ONLY_LINE.sub(
+                "", generated_answer
+            ).strip()
+
         generated_answer = self._apply_verification(
             question=retrieval_query,
             answer=generated_answer,
             context=context,
-            citations=citations
+            citations=citations,
+            allow_correction=not overview
+        )
+
+        generated_answer = self._remove_claims_about(
+            generated_answer,
+            self._missing_details(retrieval_query, citations)
         )
 
         used_citation_ids = set(
@@ -1403,6 +1568,15 @@ comments about the verification.
                 f"[{citation_id}]",
                 ""
             )
+
+        # An overview samples many passages; list only those it relies on.
+        if overview:
+            generated_answer = self._limit_citations(generated_answer)
+            used = set(re.findall(r"\[(C\d+)\]", generated_answer))
+            citations = [
+                citation for citation in citations
+                if citation["citation_id"] in used
+            ] or citations
 
         # Preserve source references.
         sources = []

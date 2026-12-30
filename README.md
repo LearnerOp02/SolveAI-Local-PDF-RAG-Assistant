@@ -83,6 +83,8 @@ Review indexed documents, inspect database information and safely delete selecte
 - Preserve multiple source references for shared passages.
 - Optimize retrieved context before answer generation.
 - Support contextual query rewriting for improved retrieval.
+- Summarize whole documents from passages taken evenly from start to end.
+- Keep similar topics apart using slide and section titles.
 
 ### 4. Hallucination Reduction and Evidence Verification
 
@@ -229,8 +231,10 @@ SolveAI/
 │   ├── __init__.py
 │   ├── document_loader.py
 │   ├── embeddings.py
+│   ├── overview.py
 │   ├── rag_pipeline.py
 │   ├── text_splitter.py
+│   ├── topics.py
 │   └── vector_store.py
 │
 ├── tests/
@@ -419,7 +423,7 @@ coverage report -m
 
 The Step 14 backend and RAG pipeline test suite reached:
 
-**166 passing tests.**
+**179 passing tests.**
 
 The suite includes tests covering:
 
@@ -460,6 +464,7 @@ Run the tests again after making application changes to verify the current versi
 - Duplicate detection uses document content rather than filenames.
 - Chat history is maintained within the current Gradio session and is not permanently stored.
 - Similarity scores represent retrieval similarity, not factual confidence.
+- Summaries are built from samples of each document, so small details can be left out.
 - Evidence verification reduces unsupported answers but cannot guarantee that every generated statement is correct.
 - Always review important answers against the original cited PDF passages.
 

@@ -60,6 +60,21 @@ class VectorStore:
             include=["documents", "metadatas", "distances"]
         )
 
+    def all_chunks(self):
+        """Return every stored chunk as (text, metadata) pairs."""
+
+        results = self.collection.get(
+            include=["documents", "metadatas"]
+        )
+
+        return [
+            (text, metadata)
+            for text, metadata in zip(
+                results["documents"], results["metadatas"]
+            )
+            if text and metadata and metadata.get("source")
+        ]
+
     def count_documents(self):
         """Return the total number of stored chunks."""
 
