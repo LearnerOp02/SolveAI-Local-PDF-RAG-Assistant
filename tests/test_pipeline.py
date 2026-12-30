@@ -3523,6 +3523,86 @@ class TestStreaming(unittest.TestCase):
         )
 
 
+class TestInterface(unittest.TestCase):
+    """References, citations and empty screens."""
+
+    CITATION = {
+        "citation_id": "C2",
+        "excerpt": "Head <b>crash</b>\n\n$$x$$ ![a](http://evil/x.png)",
+        "similarity": 78.6,
+        "sources": [
+            {"source": "os.pdf", "document_id": "abcdef123456", "page": 7},
+            {"source": "copy.pdf", "page": 2}
+        ]
+    }
+
+    def test_each_source_is_a_closed_block(self):
+        import app
+
+        block = app.format_reference(self.CITATION)
+
+        self.assertTrue(block.startswith('<details class="source">'))
+        self.assertIn(
+            "<summary>[C2] os.pdf, page 7 (+1 more)</summary>", block
+        )
+        self.assertIn("Search match: 79%", block)
+        self.assertIn("os.pdf (ID abcdef12), page 7", block)
+        self.assertIn("copy.pdf, page 2", block)
+
+        # A blank line would end the HTML block and expose the rest.
+        self.assertNotIn("\n\n", block)
+
+        for unsafe in ("<b>", "![", "$$"):
+            self.assertNotIn(unsafe, block)
+
+    def test_unreadable_pdf_bullets_are_replaced(self):
+        import app
+
+        self.assertEqual(app.as_html("\uf0a7 Seek time"), "\u2022 Seek time")
+
+    def test_references_stay_out_of_the_conversation_memory(self):
+        import app
+
+        reply_text = app.format_reply({
+            "answer": "Heads can crash [C2].",
+            "citations": [self.CITATION]
+        })
+
+        self.assertEqual(
+            RAGPipeline._prepare_chat_history(
+                [{"role": "assistant", "content": reply_text}]
+            )[0]["content"],
+            "Heads can crash."
+        )
+
+    def test_starter_questions_need_documents(self):
+        import app
+
+        for choices, shown in (([], False), ([("a.pdf", "d")], True)):
+            with self.subTest(shown), patch.object(
+                app, "get_document_choices", return_value=choices
+            ):
+                starters, notice = app.chat_empty_state()
+                self.assertEqual(starters["visible"], shown)
+                self.assertEqual(notice["visible"], not shown)
+
+    def test_enter_sends_and_the_page_has_a_heading(self):
+        import app
+
+        blocks = list(app.demo.blocks.values())
+        question = [
+            block for block in blocks
+            if getattr(block, "placeholder", "") == "Ask about your PDFs..."
+        ][0]
+
+        # Gradio only submits on Enter when the box starts with one line.
+        self.assertEqual(question.lines, 1)
+        self.assertTrue(any(
+            "<h1>SolveAI</h1>" in str(getattr(block, "value", ""))
+            for block in blocks
+        ))
+
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -3715,7 +3795,7 @@ class TestOverview(unittest.TestCase):
                 "content"
             ]
 
-        self.assertIn("Supporting passage", content)
+        self.assertIn("<blockquote>Paging</blockquote>", content)
         self.assertNotIn("similarity", content)
 
 

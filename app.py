@@ -403,71 +403,74 @@ def delete_and_refresh(document_id):
 # CHAT AND CITATION FUNCTIONS
 # ============================================================
 
+def as_html(text):
+    """
+    Escape text for the HTML of a reference, which is not read as Markdown.
+    """
+
+    text = html.escape(" ".join(str(text).split()), quote=False)
+
+    # PDF bullets often use private symbols that fonts cannot show.
+    text = re.sub("[\ue000-\uf8ff]", "\u2022", text)
+
+    # Math and image syntax are still recognised inside HTML.
+    return text.replace("$", "&#36;").replace("![", "!&#91;")
+
+
+def format_reference(citation):
+    """One source, folded away until the reader opens it."""
+
+    sources = citation["sources"]
+    first = sources[0]
+    more = f" (+{len(sources) - 1} more)" if len(sources) > 1 else ""
+
+    lines = [
+        '<details class="source">',
+        f"<summary>[{citation['citation_id']}] "
+        f"{as_html(first['source'])}, page {as_html(first['page'])}"
+        f"{more}</summary>",
+        f"<blockquote>{as_html(citation['excerpt'])}</blockquote>"
+    ]
+
+    # Passages sampled for an overview were not searched for.
+    if citation["similarity"] is not None:
+        lines.append(
+            f"<p>Search match: {citation['similarity']:.0f}%. This shows "
+            "how close the wording is to your question, not how reliable "
+            "the passage is.</p>"
+        )
+
+    for source in sources:
+        document_id = source.get("document_id")
+        identifier = f" (ID {as_html(document_id[:8])})" if document_id else ""
+
+        lines.append(
+            f"<p>{as_html(source['source'])}{identifier}, "
+            f"page {as_html(source['page'])}</p>"
+        )
+
+    lines.append("</details>")
+
+    # A blank line would end the HTML block, so there is none.
+    return "\n".join(lines)
+
+
 def format_reply(result):
     """Turn a pipeline result into the chat message that is shown."""
 
     answer = disable_embeds(result["answer"])
     citations = result.get("citations", [])
 
-    if citations:
-
-        citation_lines = [
-            "\n\n---\n\n## Supporting References"
-        ]
-
-        for citation in citations:
-
-            citation_id = citation["citation_id"]
-            excerpt = citation["excerpt"]
-            similarity = citation["similarity"]
-
-            # Passages sampled for an overview were not searched for.
-            score = (
-                "" if similarity is None
-                else f"**Retrieval similarity:** {similarity:.2f}%\n\n"
-            )
-
-            citation_lines.append(
-                f"\n### Citation [{citation_id}]\n"
-                f"{score}"
-                f"**Supporting passage:**\n\n"
-                f"> {show_as_text(excerpt.strip())}\n"
-            )
-
-            citation_lines.append("\n**Source documents:**")
-
-            for source in citation["sources"]:
-
-                document_id = source.get("document_id")
-
-                if document_id:
-
-                    citation_lines.append(
-                        f"- **{show_as_text(source['source'])}** "
-                        f"(ID: `{document_id[:8]}`) "
-                        f"— Page {source['page']}"
-                    )
-
-                else:
-
-                    citation_lines.append(
-                        f"- **{show_as_text(source['source'])}** "
-                        f"— Page {source['page']}"
-                    )
-
-            citation_lines.append("\n")
-
-        answer += "\n".join(citation_lines)
-
-    else:
-
-        answer += (
-            "\n\n---\n\n"
-            "**Supporting References:** "
+    if not citations:
+        return (
+            answer + "\n\n---\n\n**Supporting References:** "
             "No relevant document passages were retrieved."
         )
 
-    return answer
+    return (
+        answer + "\n\n---\n\n**Supporting References**\n\n"
+        + "\n".join(format_reference(citation) for citation in citations)
+    )
 
 
 def chat_with_documents(question, chat_history, on_text=None, on_check=None):
@@ -650,7 +653,7 @@ body, gradio-app { background: #09090B !important; }
     padding: 20px max(20px, env(safe-area-inset-right)) !important; }
 
 #brand { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
-#brand b { font-size: 22px; letter-spacing: -.02em; color: var(--text); }
+#brand h1 { margin: 0; font-size: 22px; letter-spacing: -.02em; color: var(--text); }
 #brand span { font-size: 14px; color: var(--text-2); }
 
 button[role="tab"] { font-weight: 550; min-height: 44px; transition: color var(--standard); }
@@ -679,6 +682,16 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .message h2 { font-size: 18px; }
 .message h3 { font-size: 15px; }
 .prose blockquote { border-left: 2px solid var(--accent); padding-left: 12px; }
+
+/* Sources, folded until opened */
+details.source { border: 1px solid var(--line); border-radius: 10px;
+    padding: 0 12px; margin: 6px 0; font-size: 14px; }
+details.source[open] { padding-bottom: 10px; }
+details.source summary { cursor: pointer; padding: 11px 0; color: var(--text-2); }
+.cite { color: var(--accent); cursor: pointer; white-space: nowrap; }
+.cite:hover { text-decoration: underline; }
+.cite:focus-visible, details.source summary:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px; }
 
 :focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 2px; }
 footer { display: none !important; }
@@ -718,6 +731,14 @@ STARTERS = [
     "Explain the main concept in simple terms.",
     "What are the important techniques?",
 ]
+
+
+def chat_empty_state():
+    """Offer starter questions only when there is something to ask about."""
+
+    indexed = bool(get_document_choices())
+
+    return gr.update(visible=indexed), gr.update(visible=not indexed)
 
 
 def title(heading, text):
@@ -785,6 +806,85 @@ PAGE_SCRIPT = """() => {
         document.body, {subtree: true, childList: true, characterData: true}
     );
     document.addEventListener('scroll', () => setTimeout(pin, 30), true);
+
+    // Make [C1] in an answer open the passage it refers to. This is done
+    // here so that the stored conversation stays plain text.
+    const linkCitations = () => {
+        for (const reply of document.querySelectorAll('#chatbot .bot-row')) {
+            const walker = document.createTreeWalker(reply, NodeFilter.SHOW_TEXT);
+            const texts = [];
+            while (walker.nextNode()) {
+                const node = walker.currentNode;
+                if (/\\[C\\d+\\]/.test(node.data) && !node.parentElement.closest(
+                        '.cite, details, code, pre, a')) {
+                    texts.push(node);
+                }
+            }
+            if (!reply.querySelector('details.source')) continue;
+
+            for (const node of texts) {
+                const parts = node.data.split(/(\\[C\\d+\\])/);
+                node.replaceWith(...parts.map((part, index) => {
+                    if (index % 2 === 0) return document.createTextNode(part);
+                    const link = document.createElement('span');
+                    link.className = 'cite';
+                    link.role = 'button';
+                    link.tabIndex = 0;
+                    link.title = 'Show this source';
+                    link.textContent = part;
+                    return link;
+                }));
+            }
+        }
+    };
+
+    const openSource = (event) => {
+        const link = event.target.closest?.('.cite');
+        if (!link) return;
+        if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        follow = false;
+
+        const source = [...link.closest('.bot-row').querySelectorAll('details.source')]
+            .find((item) => item.querySelector('summary').textContent.trim()
+                .startsWith(link.textContent));
+        if (!source) return;
+        source.open = true;
+
+        // Below the chat's own label, which covers its first line.
+        const box = link.closest('.bubble-wrap');
+        box.scrollTop += source.getBoundingClientRect().top
+            - box.getBoundingClientRect().top - 44;
+        source.querySelector('summary').focus({preventScroll: true});
+    };
+    document.addEventListener('click', openSource, true);
+    document.addEventListener('keydown', openSource, true);
+
+    // Copy an answer as readable text, not as the HTML of its references.
+    document.addEventListener('click', (event) => {
+        const button = event.target.closest?.('button[aria-label="Copy message"]');
+        // The buttons sit in a strip that follows the message.
+        const reply = button?.closest('.message-buttons')
+            ?.previousElementSibling?.querySelector('.prose');
+        if (!reply?.querySelector('details.source')) return;
+
+        const answer = [];
+        for (const part of reply.children) {
+            if (part.tagName === 'HR') break;
+            answer.push(part.innerText.trim());
+        }
+        const sources = [...reply.querySelectorAll('details.source summary')]
+            .map((item) => item.textContent.trim());
+        const text = [...answer, ['Sources:', ...sources].join('\\n')].join('\\n\\n');
+
+        // After the chat's own copy, so that this one is what remains.
+        setTimeout(() => navigator.clipboard.writeText(text), 100);
+    }, true);
+
+    new MutationObserver(() => setTimeout(linkCitations, 30)).observe(
+        document.body, {subtree: true, childList: true, characterData: true}
+    );
 }"""
 
 
@@ -799,7 +899,7 @@ with gr.Blocks(
     js=PAGE_SCRIPT,
 ) as demo:
 
-    gr.HTML('<div id="brand"><b>SolveAI</b>'
+    gr.HTML('<div id="brand"><h1>SolveAI</h1>'
             '<span>Local PDF assistant</span></div>')
 
     history = gr.State(value=[])
@@ -833,7 +933,13 @@ with gr.Blocks(
                     placeholder="### What would you like to know?\n"
                                 "Upload a PDF first, then ask below or pick a starter.",
                 )
-                with gr.Row():
+                no_documents = gr.Markdown(
+                    "No documents yet. Add a PDF on the Upload tab to "
+                    "start asking questions.",
+                    elem_classes="panel",
+                    visible=False,
+                )
+                with gr.Row() as starter_row:
                     starters = [gr.Button(text, size="sm", elem_classes="quiet")
                                 for text in STARTERS]
                 with gr.Row(equal_height=True):
@@ -841,7 +947,7 @@ with gr.Blocks(
                         label="Your question",
                         show_label=False,
                         placeholder="Ask about your PDFs...",
-                        lines=2,
+                        lines=1,
                         max_lines=5,
                         scale=6,
                     )
@@ -930,13 +1036,15 @@ with gr.Blocks(
         outputs=[upload_status, upload_list, manage_list,
                  manage_status, dropdown],
     ).then(get_database_status, outputs=home_status
+    ).then(chat_empty_state, outputs=[starter_row, no_documents]
     ).then(remaining_files, inputs=files, outputs=files
     ).then(has_files, inputs=files, outputs=process)
 
     refresh.click(
         refresh_documents,
         outputs=[manage_list, manage_status, dropdown],
-    ).then(get_database_status, outputs=home_status)
+    ).then(get_database_status, outputs=home_status
+    ).then(chat_empty_state, outputs=[starter_row, no_documents])
 
     delete.click(ask_delete, inputs=dropdown,
                  outputs=[confirm_row, delete_result])
@@ -951,13 +1059,15 @@ with gr.Blocks(
                  dropdown, upload_status, upload_list],
     ).then(get_database_status, outputs=home_status
     ).then(unlock(5), outputs=delete_controls
+    ).then(chat_empty_state, outputs=[starter_row, no_documents]
     ).then(lambda: gr.update(visible=False), outputs=confirm_row)
 
     demo.load(
         refresh_all_documents,
         outputs=[upload_status, upload_list, manage_list,
                  manage_status, dropdown],
-    ).then(get_database_status, outputs=home_status)
+    ).then(get_database_status, outputs=home_status
+    ).then(chat_empty_state, outputs=[starter_row, no_documents])
 
 
 if __name__ == "__main__":

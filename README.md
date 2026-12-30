@@ -128,6 +128,8 @@ Review indexed documents, inspect database information and safely delete selecte
 - Interactive buttons and polished controls.
 - Dedicated chat interface with suggested question starters.
 - Your question appears at once and the answer is shown while it is written.
+- Sources are folded away; select a citation such as [C1] to open its passage.
+- Press Enter to send, or Shift+Enter for a new line.
 - Copyable chat responses.
 - Conversation clearing with confirmation.
 - Clear loading and interaction states.
@@ -424,7 +426,7 @@ coverage report -m
 
 The Step 14 backend and RAG pipeline test suite reached:
 
-**185 passing tests.**
+**190 passing tests.**
 
 The suite includes tests covering:
 
