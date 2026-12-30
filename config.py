@@ -72,6 +72,25 @@ EMBEDDING_MODEL = get_string(
     "nomic-embed-text"
 )
 
+# Tokens available for the prompt and the answer together. Ollama silently
+# cuts off prompts that do not fit.
+CONTEXT_WINDOW = get_integer(
+    "CONTEXT_WINDOW",
+    8192
+)
+
+# Upper limit that stops runaway answers.
+MAX_ANSWER_TOKENS = get_integer(
+    "MAX_ANSWER_TOKENS",
+    1024
+)
+
+# How long Ollama keeps the model in memory after a question.
+KEEP_ALIVE = get_string(
+    "KEEP_ALIVE",
+    "30m"
+)
+
 
 # ============================================================
 # DATABASE SETTINGS
@@ -143,6 +162,12 @@ if CHUNK_OVERLAP >= CHUNK_SIZE:
 if TOP_K <= 0:
     raise ValueError(
         "TOP_K must be greater than zero."
+    )
+
+if not 0 < MAX_ANSWER_TOKENS < CONTEXT_WINDOW:
+    raise ValueError(
+        "MAX_ANSWER_TOKENS must be greater than zero "
+        "and smaller than CONTEXT_WINDOW."
     )
 
 if not 0.0 <= SIMILARITY_THRESHOLD <= 1.0:

@@ -362,6 +362,9 @@ SolveAI uses environment variables defined in `.env`.
 |---|---|---|
 | `OLLAMA_MODEL` | `qwen2.5:3b` | Language generation model |
 | `EMBEDDING_MODEL` | `nomic-embed-text` | Text embedding model |
+| `CONTEXT_WINDOW` | `8192` | Tokens available for the prompt and answer together |
+| `MAX_ANSWER_TOKENS` | `1024` | Upper limit for the length of an answer |
+| `KEEP_ALIVE` | `30m` | How long Ollama keeps the language model in memory |
 | `CHROMA_PATH` | `database/chroma_db` | Persistent database location |
 | `COLLECTION_NAME` | `solveai_documents` | ChromaDB collection |
 | `CHUNK_SIZE` | `800` | Maximum text chunk size |
@@ -382,12 +385,12 @@ Configuration values are validated during application initialization.
 5. Chunks, embeddings and metadata are stored in ChromaDB.
 6. The user submits a natural-language question.
 7. SolveAI evaluates whether the question needs contextual rewriting.
-8. A query embedding is generated.
+8. Query embeddings are generated; unrelated parts of a question are searched separately.
 9. ChromaDB retrieves relevant candidate passages.
-10. Similarity filtering and deduplication optimize the retrieved results.
-11. Relevant passages and conversation context are provided to the language model.
+10. Similarity filtering, relative to the best match, and deduplication optimize the retrieved results.
+11. Relevant passages and the resolved question are provided to the language model.
 12. Ollama generates an evidence-based response.
-13. The verification stage checks the generated answer against retrieved evidence.
+13. The verification stage compares every sentence with the retrieved evidence. It repairs citations and removes unsupported sentences, and asks the language model for a correction only for wrong numbers or a mostly unsupported answer.
 14. Citation references are validated and associated with their source documents.
 15. The final answer and supporting references are displayed in the chat interface.
 
@@ -412,7 +415,7 @@ coverage report -m
 
 The Step 14 backend and RAG pipeline test suite reached:
 
-**121 passing tests.**
+**150 passing tests.**
 
 The suite includes tests covering:
 
@@ -427,6 +430,16 @@ The suite includes tests covering:
 - Citation validation.
 - Evidence verification.
 - Error handling and fallback behavior.
+
+### Speed and Quality Benchmark
+
+With Ollama running, measure response time, fact coverage and citations on a copy of the database:
+
+```bash
+python tests/benchmark_rag.py
+```
+
+The questions expect the disk-management PDF to be indexed.
 
 Run the tests again after making application changes to verify the current version.
 

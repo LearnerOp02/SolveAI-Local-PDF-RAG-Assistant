@@ -13,7 +13,12 @@ from src.embeddings import (
     generate_query_embedding
 )
 
-from config import EMBEDDING_MODEL
+from config import (
+    CONTEXT_WINDOW,
+    EMBEDDING_MODEL,
+    KEEP_ALIVE,
+    MAX_ANSWER_TOKENS
+)
 
 
 class TestTextSplitter(unittest.TestCase):
@@ -708,6 +713,25 @@ class TestRAGPipeline(unittest.TestCase):
         )
 
         self.assertEqual(result, corrected_answer)
+
+    @patch("src.rag_pipeline.ollama.chat")
+    def test_verification_removes_prompt_tags(self, mock_chat):
+        """Tags copied from the prompt must not reach the user."""
+
+        mock_chat.return_value = {
+            "message": {
+                "content": "<answer>\nPaging divides memory [C1].\n</answer>"
+            }
+        }
+
+        result = self.pipeline._verify_generated_answer(
+            question="What is paging?",
+            generated_answer="Paging [C1].",
+            context="[Citation C1]\nPaging divides memory.",
+            valid_citation_ids={"C1"}
+        )
+
+        self.assertEqual(result, "Paging divides memory [C1].")
 
     @patch("src.rag_pipeline.ollama.chat")
     def test_verification_empty_response_fallback(self, mock_chat):
@@ -1790,7 +1814,7 @@ class TestRAGPipeline(unittest.TestCase):
         self.assertIn("[Citation C1]", generation_prompt)
 
     def test_answer_reports_uncited_sentences(self):
-        """Answer should report sentences without valid citations."""
+        """Verbatim evidence gets cited; other sentences are reported."""
 
         retrieved_chunks = [
             {
@@ -1831,10 +1855,12 @@ class TestRAGPipeline(unittest.TestCase):
 
         self.assertEqual(
             result["uncited_sentences"],
-            [
-                "Synchronization coordinates processes.",
-                "It manages shared resources."
-            ]
+            ["It manages shared resources."]
+        )
+
+        self.assertIn(
+            "Synchronization coordinates processes [C1].",
+            result["answer"]
         )
 
     def test_answer_normalizes_retrieved_context(self):
@@ -2924,6 +2950,441 @@ class TestRAGPipeline(unittest.TestCase):
                 "Answer generation failed"
             ):
                 self.pipeline.answer("Sample question")
+
+
+def passage(text, similarity=0.9, page=1):
+    """Build a retrieved passage as returned by retrieve()."""
+
+    return {
+        "text": text,
+        "similarity": similarity,
+        "sources": [{
+            "source": "sample.pdf", "document_id": "doc1", "page": page
+        }]
+    }
+
+
+def reply(content):
+    return {"message": {"content": content}}
+
+
+class TestResponseOptimization(unittest.TestCase):
+    """Fewer model calls, better context and evidence checks."""
+
+    def setUp(self):
+        self.pipeline = RAGPipeline.__new__(RAGPipeline)
+        self.pipeline.vector_store = MagicMock()
+
+    def ask(self, question, passages, replies, history=None):
+        """Answer with mocked retrieval; return the result and calls."""
+
+        with patch.object(
+            self.pipeline, "retrieve", return_value=passages
+        ), patch(
+            "src.rag_pipeline.ollama.chat",
+            side_effect=[reply(text) for text in replies]
+        ) as mock_chat:
+            result = self.pipeline.answer(question, history)
+
+        return result, mock_chat.call_args_list
+
+    # ---------------- Model calls ----------------
+
+    def test_supported_answer_needs_one_model_call(self):
+        result, calls = self.ask(
+            "What is seek time?",
+            [passage("Seek time is the time to move the disk arm.")],
+            ["Seek time is the time to move the disk arm [C1]."]
+        )
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result["uncited_sentences"], [])
+
+    def test_unsupported_answer_is_corrected(self):
+        result, calls = self.ask(
+            "What is seek time?",
+            [passage("Seek time is the time to move the disk arm.")],
+            [
+                "Quantum computers entangle photons remarkably [C1].",
+                "Seek time is the time to move the disk arm [C1]."
+            ]
+        )
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(
+            result["answer"],
+            "Seek time is the time to move the disk arm [C1]."
+        )
+
+    def test_invented_number_triggers_verification(self):
+        _, calls = self.ask(
+            "How fast do drives spin?",
+            [passage("Common drives spin at 7,200 RPM.")],
+            [
+                "Common drives spin at 9000 RPM [C1].",
+                "Common drives spin at 7200 RPM [C1]."
+            ]
+        )
+
+        self.assertEqual(len(calls), 2)
+
+    def test_verification_that_does_not_help_is_discarded(self):
+        original = "Quantum computers entangle photons remarkably [C1]."
+
+        result, _ = self.ask(
+            "What is seek time?",
+            [passage("Seek time is the time to move the disk arm.")],
+            [original, "Bananas ripen quickly in tropical sunshine [C1]."]
+        )
+
+        self.assertEqual(result["answer"], original)
+
+    def test_model_requests_are_bounded_and_consistent(self):
+        _, calls = self.ask(
+            "What are its disadvantages?",
+            [passage("Paging causes fragmentation.")],
+            ["What are the disadvantages of paging?",
+             "Quantum computers entangle photons remarkably [C1].",
+             "Paging causes fragmentation [C1]."],
+            [{"role": "user", "content": "What is paging?"}]
+        )
+
+        self.assertEqual(len(calls), 3)
+        windows = {c.kwargs["options"]["num_ctx"] for c in calls}
+
+        # Different windows would make Ollama reload the model.
+        self.assertEqual(windows, {CONTEXT_WINDOW})
+
+        for call in calls:
+            self.assertGreater(call.kwargs["options"]["num_predict"], 0)
+            self.assertEqual(call.kwargs["keep_alive"], KEEP_ALIVE)
+
+    def test_prompt_leaves_room_for_the_answer(self):
+        """A full prompt must fit, or Ollama silently truncates it."""
+
+        _, calls = self.ask(
+            "What is paging, and how does it work?",
+            [passage(f"{index} " + "word " * 160) for index in range(6)],
+            ["The documents do not provide this information."]
+        )
+
+        characters = sum(
+            len(m["content"]) for m in calls[0].kwargs["messages"]
+        )
+
+        # Three characters per token is a pessimistic estimate.
+        self.assertLess(
+            characters / 3 + MAX_ANSWER_TOKENS, CONTEXT_WINDOW
+        )
+
+    def test_system_prompt_does_not_depend_on_the_question(self):
+        """Ollama can only reuse a processed prompt that is identical."""
+
+        prompts = [
+            self.ask(
+                question, [passage(text)], [f"{text} [C1]"]
+            )[1][0].kwargs["messages"][0]["content"]
+            for question, text in (
+                ("What is paging?", "Paging divides memory."),
+                ("What is RAID?", "RAID combines disks.")
+            )
+        ]
+
+        self.assertEqual(prompts[0], prompts[1])
+
+    # ---------------- Evidence checks ----------------
+
+    def check(self, answer, *texts):
+        """Return the checked answer and its unsupported sentences."""
+
+        return self.pipeline._check_evidence(answer, [
+            {"citation_id": f"C{index}", "excerpt": text}
+            for index, text in enumerate(texts, start=1)
+        ])[:2]
+
+    def test_invented_sentence_is_removed_without_a_model_call(self):
+        result, calls = self.ask(
+            "Why does a head crash happen?",
+            [passage("The head flies on a thin cushion of air. "
+                     "The head may contact the disk surface.")],
+            ["- The head flies on a thin cushion of air [C1].\n"
+             "- The head may contact the disk surface [C1].\n"
+             "- Environmental factors include temperature changes."]
+        )
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(
+            result["answer"],
+            "- The head flies on a thin cushion of air [C1].\n"
+            "- The head may contact the disk surface [C1]."
+        )
+
+    def test_citation_variants_are_normalized(self):
+        for variant in (
+            "[C1, C2]", "[C1][C2]", "[Citation C1, Citation C2]",
+            "[C1 and C2]"
+        ):
+            with self.subTest(variant):
+                answer, _ = self.check(
+                    f"The platter rotates {variant}.",
+                    "The platter rotates.", "The platter rotates fast."
+                )
+                self.assertEqual(answer, "The platter rotates [C1][C2].")
+
+        answer, _ = self.check(
+            "According to Citation C1, the platter rotates.",
+            "The platter rotates."
+        )
+        self.assertIn("According to [C1], the platter", answer)
+
+    def test_missing_citation_is_added(self):
+        answer, unsupported = self.check(
+            "- SSTF may lead to starvation.",
+            "FCFS is simple and fair.",
+            "SSTF may lead to starvation of requests."
+        )
+
+        self.assertEqual(answer, "- SSTF may lead to starvation [C2].")
+        self.assertEqual(unsupported, [])
+
+    def test_wrong_citation_is_corrected(self):
+        answer, _ = self.check(
+            "SSTF needs 236 cylinders [C1].",
+            "FCFS needs 640 cylinders.",
+            "SSTF needs 236 cylinders."
+        )
+
+        self.assertEqual(answer, "SSTF needs 236 cylinders [C2].")
+
+    def test_source_references_are_not_invented_numbers(self):
+        _, unsupported = self.check(
+            "The platter rotates, see WEEK-16-UNIT-6.pdf on page 24 [C1].",
+            "The platter rotates."
+        )
+
+        self.assertEqual(unsupported, [])
+
+    def test_comparison_cites_both_sources(self):
+        answer, unsupported = self.check(
+            "SSTF needs 236 cylinders compared with 640 for FCFS.",
+            "FCFS needs 640 cylinders.",
+            "SSTF needs 236 cylinders."
+        )
+
+        self.assertEqual(
+            answer,
+            "SSTF needs 236 cylinders compared with 640 for FCFS [C1][C2]."
+        )
+        self.assertEqual(unsupported, [])
+
+    def test_uncited_commentary_is_flagged(self):
+        comment = "This means that users might notice serious problems."
+
+        _, unsupported = self.check(
+            f"SSTF may cause starvation [C1]. {comment}",
+            "SSTF may cause starvation."
+        )
+
+        self.assertEqual(unsupported, [comment])
+
+    def test_answer_in_another_language_is_kept(self):
+        original = "El tiempo de búsqueda mueve el brazo hasta el cilindro."
+
+        result, _ = self.ask(
+            "¿Qué es seek time?",
+            [passage("Seek time is the time to move the disk arm.")],
+            [original, original]
+        )
+
+        self.assertEqual(result["answer"], original)
+
+    def test_correct_answer_is_unchanged(self):
+        text = (
+            "## Seek time\n\n"
+            "Seek time moves the arm [C1].\n\n"
+            "| A | B |\n"
+            "1. **Rotation**:\n"
+            "2. The platter rotates [C1][C2].\n"
+            "```\nx = 99\n```"
+        )
+
+        answer, unsupported = self.check(
+            text, "Seek time moves the arm.", "The platter rotates."
+        )
+
+        self.assertEqual(answer, text)
+        self.assertEqual(unsupported, [])
+
+    def test_limitation_statements_are_accepted(self):
+        text = "The documents do not provide information about pricing."
+
+        self.assertEqual(self.check(text, "RAID uses disks."), (text, []))
+
+    def test_pdf_ligatures_match_plain_letters(self):
+        _, unsupported = self.check(
+            "The file system is defined first [C1].",
+            "The \ufb01le system is de\ufb01ned \ufb01rst."
+        )
+
+        self.assertEqual(unsupported, [])
+
+    # ---------------- Question analysis ----------------
+
+    def test_split_question(self):
+        cases = {
+            "What is seek time?": 1,
+            "What are the advantages and disadvantages of FCFS?": 1,
+            "When the disk spins, what happens to the head?": 1,
+            "What is RAID and why is it used?": 2,
+            "What is RAID? How is it used?": 2,
+            "What is a head crash, why does it happen, "
+            "and can it be repaired?": 3,
+            "Explain paging, what LOOK does, and what RAID is.": 3
+        }
+
+        for question, count in cases.items():
+            with self.subTest(question):
+                self.assertEqual(
+                    len(self.pipeline._split_question(question)), count
+                )
+
+    def test_context_dependent_questions(self):
+        for question in (
+            "Why?", "Give some examples", "What are the disadvantages?",
+            "Explain that in more detail", "Which one is faster?",
+            "And starvation?", "How does it work and what is RAID?"
+        ):
+            with self.subTest(question):
+                self.assertTrue(
+                    self.pipeline._needs_query_rewriting(question)
+                )
+
+    def test_self_contained_questions(self):
+        for question in (
+            "How does paging work?",
+            "What is RAID and why is it used?",
+            "Name the algorithm that causes starvation",
+            "What is this document about RAID?"
+        ):
+            with self.subTest(question):
+                self.assertFalse(
+                    self.pipeline._needs_query_rewriting(question)
+                )
+
+    def test_history_excludes_references_of_earlier_answers(self):
+        from app import chat_with_documents
+
+        with patch("app.rag.answer", return_value={
+            "answer": "Paging divides memory [C1].",
+            "citations": [{
+                "citation_id": "C1", "excerpt": "Raw passage text",
+                "similarity": 90.0,
+                "sources": [{
+                    "source": "a.pdf", "document_id": "d", "page": 1
+                }]
+            }]
+        }):
+            _, _, history = chat_with_documents("What is paging?", [])
+
+        self.assertEqual(
+            self.pipeline._prepare_chat_history(history)[-1]["content"],
+            "Paging divides memory."
+        )
+
+    def test_unrelated_history_is_not_sent_for_a_new_topic(self):
+        _, calls = self.ask(
+            "What is RAID?",
+            [passage("RAID combines disks.")],
+            ["RAID combines disks [C1]."],
+            [{"role": "user", "content": "Explain paging tables"}]
+        )
+
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("paging", str(calls[0].kwargs["messages"]))
+
+    def test_every_part_is_listed_for_the_model(self):
+        _, calls = self.ask(
+            "What is RAID and why is it used?",
+            [passage("RAID combines disks.")],
+            ["RAID combines disks [C1]."]
+        )
+
+        prompt = calls[0].kwargs["messages"][-1]["content"]
+        self.assertIn("1. What is RAID\n2. why is it used", prompt)
+
+    # ---------------- Retrieval ----------------
+
+    def retrieve(self, question, results, top_k=4):
+        """Retrieve with a fixed result list for every search."""
+
+        self.pipeline.vector_store.search.side_effect = [
+            {
+                "documents": [[text for text, _, _ in result]],
+                "metadatas": [[meta for _, meta, _ in result]],
+                "distances": [[distance for _, _, distance in result]]
+            }
+            for result in results
+        ]
+
+        with patch(
+            "src.rag_pipeline.generate_query_embedding",
+            return_value=[0.1]
+        ) as mock_embedding:
+            chunks = self.pipeline.retrieve(question, top_k)
+
+        return chunks, [c.args[0] for c in mock_embedding.call_args_list]
+
+    def test_unrelated_topics_are_searched_separately(self):
+        meta = {"source": "a.pdf", "page": 1, "chunk_index": 0}
+        shared = [(f"filler {i}", meta, 0.1) for i in range(12)]
+
+        chunks, queries = self.retrieve(
+            "What is RAID and what is paging?",
+            [
+                [("RAID passage", meta, 0.2)],
+                [("Paging passage", meta, 0.3)],
+                shared
+            ]
+        )
+
+        self.assertEqual(queries, [
+            "What is RAID", "what is paging",
+            "What is RAID and what is paging?"
+        ])
+        self.assertEqual(
+            [chunk["text"] for chunk in chunks[:2]],
+            ["RAID passage", "Paging passage"]
+        )
+        self.assertLessEqual(len(chunks), 6)
+
+    def test_dependent_parts_use_one_search(self):
+        _, queries = self.retrieve(
+            "What is RAID and why is it used?", [[]]
+        )
+
+        self.assertEqual(len(queries), 1)
+
+    def test_distant_passages_are_dropped(self):
+        meta = {"source": "a.pdf", "page": 1, "chunk_index": 0}
+
+        chunks, _ = self.retrieve("What is a head crash?", [[
+            ("Head crash", meta, 0.10),
+            ("Close", meta, 0.20),
+            ("Distant", meta, 0.35)
+        ]])
+
+        self.assertEqual(
+            [chunk["text"] for chunk in chunks], ["Head crash", "Close"]
+        )
+
+    def test_legacy_metadata_without_chunk_index(self):
+        """Documents indexed by early versions must stay searchable."""
+
+        chunks, _ = self.retrieve("What is Python?", [[
+            ("Python is a language.", {"source": "old.pdf", "page": 1}, 0.2)
+        ]])
+
+        self.assertEqual(chunks[0]["sources"][0]["source"], "old.pdf")
 
 
 if __name__ == "__main__":
