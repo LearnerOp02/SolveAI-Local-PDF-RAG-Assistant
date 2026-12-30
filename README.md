@@ -242,6 +242,7 @@ SolveAI/
 ├── .env.example
 ├── .gitignore
 ├── README.md
+├── LICENSE
 │
 ├── src/
 │   ├── __init__.py
@@ -510,9 +511,7 @@ Potential areas for further development include:
 
 ## License
 
-This project is intended for educational and portfolio purposes.
-
-Add an appropriate open-source license before distributing or modifying the project for public use.
+SolveAI is released under the [MIT License](LICENSE). You may use, change and share it, provided the copyright and licence notice are kept.
 
 ---
 
