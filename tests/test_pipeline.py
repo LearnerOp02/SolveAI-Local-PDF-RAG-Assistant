@@ -3575,10 +3575,22 @@ class TestInterface(unittest.TestCase):
         for needed in (
             "setAttribute('aria-live', 'off')",
             "Show source ",
+            "startsWith('common.')",
             ".announce, .confirm",
             "pointer: fine"
         ):
             self.assertIn(needed, app.PAGE_SCRIPT)
+
+    def test_both_confirmations_offer_a_safe_choice(self):
+        import app
+
+        safe = {
+            block.value for block in app.demo.blocks.values()
+            if "safe" in (getattr(block, "elem_classes", None) or [])
+        }
+
+        self.assertEqual(safe, {"Keep conversation", "Keep document"})
+        self.assertIn("button.safe", app.PAGE_SCRIPT)
 
     def test_each_source_is_a_closed_block(self):
         import app
@@ -3931,11 +3943,11 @@ class TestInputSafety(unittest.TestCase):
         path.write_bytes(content)
         return path
 
-    def encrypted(self, password):
+    def encrypted(self, password, algorithm="RC4-128"):
         writer = PdfWriter(
             clone_from=PdfReader(io.BytesIO(pdf_bytes("Paging notes")))
         )
-        writer.encrypt(password, "owner", algorithm="RC4-128")
+        writer.encrypt(password, "owner", algorithm=algorithm)
         output = io.BytesIO()
         writer.write(output)
         return output.getvalue()
@@ -3958,6 +3970,17 @@ class TestInputSafety(unittest.TestCase):
         path = self.save(self.encrypted(""))
 
         self.assertEqual(load_pdf(path)[0]["text"], "Paging notes")
+
+    def test_aes_encrypted_pdfs_behave_the_same(self):
+        for algorithm in ("AES-128", "AES-256"):
+            with self.subTest(algorithm):
+                path = self.save(self.encrypted("", algorithm))
+                self.assertEqual(load_pdf(path)[0]["text"], "Paging notes")
+
+                path = self.save(self.encrypted("secret", algorithm))
+
+                with self.assertRaisesRegex(ValueError, "password-protected"):
+                    load_pdf(path)
 
     def test_pdf_with_real_password_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "password-protected"):
@@ -4031,6 +4054,18 @@ class TestInputSafety(unittest.TestCase):
 
         self.assertFalse(app.LAUNCH_OPTIONS["run_history"])
         self.assertIn("Content-Security-Policy", app.LAUNCH_OPTIONS["head"])
+
+    def test_database_runs_inside_the_app_not_as_a_server(self):
+        """The known ChromaDB advisories concern its server."""
+
+        source = (PROJECT_ROOT / "src" / "vector_store.py").read_text()
+
+        self.assertIn("chromadb.PersistentClient(", source)
+        self.assertNotIn("HttpClient", source)
+        self.assertIn(
+            'server_name="127.0.0.1"',
+            (PROJECT_ROOT / "app.py").read_text(encoding="utf-8")
+        )
 
     def test_usage_reporting_is_disabled(self):
         import app

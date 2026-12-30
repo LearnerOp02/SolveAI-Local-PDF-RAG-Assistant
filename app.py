@@ -915,6 +915,11 @@ PAGE_SCRIPT = """() => {
     const describeChat = () => {
         document.querySelector('#chatbot [role="log"]')
             ?.setAttribute('aria-live', 'off');
+        // Gradio 6 can announce an untranslated key such as "common.complete".
+        for (const status of document.querySelectorAll('.sr-only[role="status"]')) {
+            const node = status.firstChild;
+            if (node?.data?.trim().startsWith('common.')) node.data = '';
+        }
         for (const panel of document.querySelectorAll('.announce, .confirm')) {
             panel.setAttribute('role', 'status');
         }
@@ -950,6 +955,31 @@ PAGE_SCRIPT = """() => {
     };
     new MutationObserver(() => setTimeout(describeChat, 100)).observe(
         document.body, {subtree: true, childList: true, characterData: true}
+    );
+
+    // When a confirmation appears, move to its safe choice, and go back to
+    // where the reader was once it closes.
+    const asked_from = new Map();
+    const followConfirmations = () => {
+        for (const button of document.querySelectorAll('button.safe')) {
+            if (button.offsetParent !== null && !asked_from.has(button)) {
+                asked_from.set(button, document.activeElement);
+                button.focus();
+            }
+        }
+        // A closed confirmation is removed from the page, not just hidden.
+        for (const [button, origin] of asked_from) {
+            if (button.isConnected && button.offsetParent !== null) continue;
+            asked_from.delete(button);
+            // The button that asked may still be locked.
+            setTimeout(() => {
+                if (document.activeElement === document.body) origin?.focus();
+            }, 700);
+        }
+    };
+    new MutationObserver(() => setTimeout(followConfirmations, 60)).observe(
+        document.body, {subtree: true, childList: true, attributes: true,
+                        attributeFilter: ['class', 'style']}
     );
 
     new MutationObserver(() => setTimeout(linkCitations, 30)).observe(
@@ -1024,7 +1054,8 @@ with gr.Blocks(
                 clear = gr.Button("Clear conversation", size="sm",
                                   elem_classes="quiet")
                 with gr.Row(visible=False) as clear_row:
-                    keep_chat = gr.Button("Keep conversation", elem_classes="action")
+                    keep_chat = gr.Button("Keep conversation",
+                                          elem_classes=["action", "safe"])
                     confirm_clear = gr.Button("Yes, clear it", variant="stop",
                                               elem_classes="action")
 
@@ -1061,7 +1092,8 @@ with gr.Blocks(
                                elem_classes="action")
             delete_result = gr.Markdown(elem_classes="confirm")
             with gr.Row(visible=False) as confirm_row:
-                cancel = gr.Button("Keep document", elem_classes="action")
+                cancel = gr.Button("Keep document",
+                                   elem_classes=["action", "safe"])
                 confirm = gr.Button("Yes, delete document",
                                     variant="stop", elem_classes="action")
 

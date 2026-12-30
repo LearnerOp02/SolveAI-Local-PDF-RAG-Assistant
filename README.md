@@ -141,6 +141,7 @@ Review indexed documents, inspect database information and safely delete selecte
 - Sources are folded away; select a citation such as [C1] to open its passage.
 - Press Enter to send, or Shift+Enter for a new line.
 - Screen readers hear each finished answer once, and citations are named by source.
+- Confirmations take keyboard focus, starting on the choice that keeps your data.
 - The models are loaded when the app starts, so the first answer begins sooner.
 - Copyable chat responses.
 - Conversation clearing with confirmation.
@@ -244,6 +245,7 @@ SolveAI/
 ├── .env.example
 ├── .gitignore
 ├── README.md
+├── SECURITY.md
 ├── LICENSE
 │
 ├── src/
@@ -450,7 +452,7 @@ GitHub Actions runs the same tests on every push to `master` and on every pull r
 
 The Step 14 backend and RAG pipeline test suite reached:
 
-**194 passing tests.**
+**197 passing tests.**
 
 The suite includes tests covering:
 
@@ -485,7 +487,7 @@ Run the tests again after making application changes to verify the current versi
 - SolveAI is designed for local execution. Gradio's usage reporting is switched off, and images linked in PDFs are never loaded.
 - The app's temporary copy of an uploaded PDF is deleted once it is indexed. Your original file is not touched.
 - SolveAI has no user accounts. Do not expose it to the internet.
-- As of December 2026 a scan of the installed packages reports advisories in `chromadb`, `orjson` and `pillow` with no fixed release yet. SolveAI uses ChromaDB inside its own process rather than as a server, made no calls to `orjson` when tested, and does not load the affected Pillow module. Upgrade them when fixes appear.
+- As of December 2026 a scan of the installed packages reports advisories in `chromadb`, `orjson` and `pillow` with no fixed release yet. SolveAI uses ChromaDB inside its own process rather than as a server, made no calls to `orjson` when tested, and does not load the affected Pillow module. Upgrade them when fixes appear. See [SECURITY.md](SECURITY.md).
 - Ollama and the required models must be installed before use.
 - PDF processing, embeddings and language generation use the configured local services.
 - The ChromaDB database persists between application restarts.
