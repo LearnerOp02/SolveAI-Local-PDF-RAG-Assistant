@@ -2,6 +2,8 @@
 
 # SolveAI – Local PDF RAG Assistant
 
+[![Tests](https://github.com/LearnerOp02/SolveAI-Local-PDF-RAG-Assistant/actions/workflows/tests.yml/badge.svg)](https://github.com/LearnerOp02/SolveAI-Local-PDF-RAG-Assistant/actions/workflows/tests.yml)
+
 **A private, locally running AI-powered document assistant built with Python, Ollama, ChromaDB and Gradio.**
 
 SolveAI transforms your PDF documents into an intelligent, searchable knowledge base. Upload documents, ask questions in natural language, explore contextual information and receive evidence-based answers with supporting document references.
@@ -9,6 +11,14 @@ SolveAI transforms your PDF documents into an intelligent, searchable knowledge 
 Powered by a Retrieval-Augmented Generation (RAG) pipeline, SolveAI combines local language models, semantic search, conversation memory and evidence verification to deliver a more useful document-question-answering experience.
 
 The application features a premium, Apple-inspired dark interface designed for a clean, modern and responsive user experience.
+
+---
+
+## Demo
+
+Asking a question, watching the answer being written and opening its source, using a short set of sample notes.
+
+![SolveAI demo](docs/demo.gif)
 
 ---
 
@@ -223,6 +233,9 @@ SolveAI follows a modular Retrieval-Augmented Generation architecture.
 ```text
 SolveAI/
 │
+├── .github/
+│   └── workflows/
+│       └── tests.yml
 ├── app.py
 ├── config.py
 ├── requirements.txt
@@ -234,7 +247,10 @@ SolveAI/
 │   ├── __init__.py
 │   ├── document_loader.py
 │   ├── embeddings.py
+│   ├── evidence.py
 │   ├── overview.py
+│   ├── prompts.py
+│   ├── question_analysis.py
 │   ├── rag_pipeline.py
 │   ├── text_splitter.py
 │   ├── topics.py
@@ -245,6 +261,7 @@ SolveAI/
 │   └── test_pipeline.py
 │
 ├── docs/
+│   ├── demo.gif
 │   └── screenshots/
 │       ├── Dashboard.png
 │       ├── chat-with-documents.png
@@ -262,6 +279,8 @@ SolveAI/
 - `app.py` – Gradio interface, UI styling and application event handlers.
 - `config.py` – Application configuration and environment-variable handling.
 - `src/` – Core RAG pipeline, document processing, embeddings and vector database implementation.
+- `src/rag_pipeline.py` – Connects the steps and calls the language model.
+- `src/evidence.py` and `src/question_analysis.py` – Text rules that check answers and read questions.
 - `tests/` – Automated unit tests.
 - `docs/screenshots/` – Application screenshots used in this README.
 - `data/` – Local document storage.
@@ -421,6 +440,8 @@ Run tests with code coverage:
 coverage run -m unittest tests.test_pipeline
 coverage report -m
 ```
+
+GitHub Actions runs the same tests on every push to `master` and on every pull request. Ollama is not needed for them.
 
 ### Testing Status
 

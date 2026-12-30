@@ -1,0 +1,32 @@
+name: Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt coverage
+
+      # The model is mocked, so Ollama is not needed.
+      - name: Run tests
+        run: coverage run -m unittest tests.test_pipeline -v
+
+      - name: Coverage report
+        run: coverage report --include="app.py,config.py,src/*"
