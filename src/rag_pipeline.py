@@ -140,6 +140,32 @@ class RAGPipeline(QuestionAnalysis, EvidenceChecking):
         return {"message": {"content": text}}
 
     # --------------------------------------------------
+    # Startup
+    # --------------------------------------------------
+
+    def warm_up(self):
+        """
+        Load both models, so the first question does not wait for them.
+
+        The instructions are sent too, so Ollama has already processed
+        them. Failures are ignored: the first question reports them.
+        """
+
+        try:
+            generate_query_embedding("warm up")
+            self._chat(
+                [
+                    {"role": "system", "content": ANSWER_SYSTEM_PROMPT},
+                    {"role": "user", "content": "Ready?"}
+                ],
+                temperature=0,
+                max_tokens=1
+            )
+
+        except Exception as error:
+            print(f"Models were not preloaded: {error}")
+
+    # --------------------------------------------------
     # Document identification
     # --------------------------------------------------
 

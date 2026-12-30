@@ -686,6 +686,10 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 /* "Clear conversation" asks first, so hide the chat's own trash icon. */
 #chatbot button[aria-label="Clear"] { display: none !important; }
 
+/* Read by screen readers, not shown */
+.sr-announce { position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap; }
+
 /* Sources, folded until opened */
 details.source { border: 1px solid var(--line); border-radius: 10px;
     padding: 0 12px; margin: 6px 0; font-size: 14px; }
@@ -834,6 +838,7 @@ PAGE_SCRIPT = """() => {
                     link.role = 'button';
                     link.tabIndex = 0;
                     link.title = 'Show this source';
+                    link.setAttribute('aria-label', 'Show source ' + part.slice(1, -1));
                     link.textContent = part;
                     return link;
                 }));
@@ -884,6 +889,68 @@ PAGE_SCRIPT = """() => {
         // After the chat's own copy, so that this one is what remains.
         setTimeout(() => navigator.clipboard.writeText(text), 100);
     }, true);
+
+    // Screen readers. The chat would be read again on every update while
+    // an answer is written, so it is silenced and the finished answer is
+    // announced once instead.
+    const announcer = document.createElement('div');
+    announcer.className = 'sr-announce';
+    announcer.role = 'status';
+    document.body.append(announcer);
+    let announced = '';
+    let returnFocus = false;
+
+    // Whoever sends with a mouse or keyboard gets the question box back.
+    // Not on touch screens, where that would open the on-screen keyboard.
+    const remember = (event) => {
+        const sent = event.type === 'click'
+            ? event.target.closest?.('button')?.textContent.trim() === 'Send'
+            : event.key === 'Enter' && !event.shiftKey
+                && event.target.matches?.('textarea');
+        if (sent) returnFocus = matchMedia('(pointer: fine)').matches;
+    };
+    document.addEventListener('click', remember, true);
+    document.addEventListener('keydown', remember, true);
+
+    const describeChat = () => {
+        document.querySelector('#chatbot [role="log"]')
+            ?.setAttribute('aria-live', 'off');
+        for (const panel of document.querySelectorAll('.announce, .confirm')) {
+            panel.setAttribute('role', 'status');
+        }
+
+        const rows = document.querySelectorAll('#chatbot .message-row');
+        const reply = rows.length
+            ? rows[rows.length - 1].querySelector('.prose') : null;
+        const text = reply?.textContent || '';
+        if (!rows.length) announced = '';
+        if (!/Supporting References|Unable to process your question/.test(text)) return;
+
+        const answer = [];
+        for (const part of reply.children) {
+            if (part.tagName === 'HR') break;
+            answer.push(part.innerText.trim());
+        }
+        const spoken = answer.join(' ').replace(/\\s*\\[C\\d+\\]/g, '');
+        const key = rows.length + spoken;
+        if (key === announced) return;
+        announced = key;
+        announcer.textContent = 'Answer: ' + spoken;
+
+        // The box is unlocked shortly after the answer arrives.
+        if (returnFocus) {
+            returnFocus = false;
+            setTimeout(() => {
+                if (document.activeElement === document.body) {
+                    document.querySelector('textarea[placeholder^="Ask"]')
+                        ?.focus({preventScroll: true});
+                }
+            }, 700);
+        }
+    };
+    new MutationObserver(() => setTimeout(describeChat, 100)).observe(
+        document.body, {subtree: true, childList: true, characterData: true}
+    );
 
     new MutationObserver(() => setTimeout(linkCitations, 30)).observe(
         document.body, {subtree: true, childList: true, characterData: true}
@@ -974,7 +1041,7 @@ with gr.Blocks(
             process = gr.Button("Process and index", variant="primary",
                                 interactive=False, elem_classes="action")
             upload_result = gr.Markdown("No files processed yet.",
-                                        elem_classes="panel")
+                                        elem_classes=["panel", "announce"])
             upload_status = gr.Markdown(elem_classes="panel")
             with gr.Accordion("Indexed documents", open=False):
                 upload_list = gr.Markdown()
@@ -1089,6 +1156,9 @@ LAUNCH_OPTIONS = {
 
 
 if __name__ == "__main__":
+    # In the background, so the page opens at once.
+    threading.Thread(target=rag.warm_up, daemon=True).start()
+
     demo.launch(
         server_name="127.0.0.1",
         server_port=7860,

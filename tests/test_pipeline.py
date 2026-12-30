@@ -3433,6 +3433,32 @@ class TestStreaming(unittest.TestCase):
         )
         self.assertEqual(result["answer"], "Paging divides memory [C1].")
 
+    def test_warm_up_loads_both_models_with_the_same_settings(self):
+        with patch(
+            "src.rag_pipeline.generate_query_embedding"
+        ) as mock_embed, patch(
+            "src.rag_pipeline.ollama.chat", return_value=reply("")
+        ) as mock_chat:
+            self.pipeline.warm_up()
+
+        mock_embed.assert_called_once()
+        options = mock_chat.call_args.kwargs["options"]
+
+        # Another context size would make Ollama load the model again.
+        self.assertEqual(options["num_ctx"], CONTEXT_WINDOW)
+        self.assertEqual(options["num_predict"], 1)
+        self.assertIn(
+            "You are SolveAI",
+            mock_chat.call_args.kwargs["messages"][0]["content"]
+        )
+
+    def test_warm_up_without_ollama_does_not_fail(self):
+        with patch(
+            "src.rag_pipeline.generate_query_embedding",
+            side_effect=RuntimeError("no Ollama")
+        ):
+            self.pipeline.warm_up()
+
     def test_a_correction_is_announced(self):
         checks = []
 
@@ -3535,6 +3561,24 @@ class TestInterface(unittest.TestCase):
             {"source": "copy.pdf", "page": 2}
         ]
     }
+
+    def test_screen_readers_hear_results_once(self):
+        import app
+
+        announced = [
+            block for block in app.demo.blocks.values()
+            if "announce" in (getattr(block, "elem_classes", None) or [])
+        ]
+
+        self.assertEqual(len(announced), 1)
+
+        for needed in (
+            "setAttribute('aria-live', 'off')",
+            "Show source ",
+            ".announce, .confirm",
+            "pointer: fine"
+        ):
+            self.assertIn(needed, app.PAGE_SCRIPT)
 
     def test_each_source_is_a_closed_block(self):
         import app
