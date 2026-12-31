@@ -4,6 +4,7 @@ import io
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import unittest
@@ -3666,6 +3667,74 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Other tests must behave the same whether or not the model was downloaded.
 REAL_MODEL_DIR = claim_check.MODEL_DIR
 claim_check.MODEL_DIR = Path(TEST_DATABASE) / "no-model"
+
+
+class TestSetup(unittest.TestCase):
+    """The checks behind run.sh, and the files that pin versions."""
+
+    def setUp(self):
+        from scripts import check_setup
+
+        self.check = check_setup
+        self.pins = check_setup.pinned_packages(
+            PROJECT_ROOT / "requirements.txt"
+        )
+
+    def test_every_requirement_is_locked_at_the_same_version(self):
+        locked = {
+            name.lower().replace("_", "-"): version
+            for name, version in self.check.pinned_packages(
+                PROJECT_ROOT / "constraints.txt"
+            )
+        }
+
+        self.assertTrue(self.pins)
+
+        for name, version in self.pins:
+            with self.subTest(name):
+                self.assertEqual(locked.get(name.lower()), version)
+
+    def test_missing_and_different_packages_are_reported(self):
+        problems = self.check.package_problems([
+            ("gradio", "0.0.1"), ("no-such-package-solveai", "1.0")
+        ])
+
+        self.assertIn("needs 0.0.1", problems[0])
+        self.assertIn("not installed", problems[1])
+        self.assertEqual(self.check.package_problems(self.pins), [])
+
+    def test_busy_port_is_noticed(self):
+        with socket.socket() as server:
+            server.bind(("127.0.0.1", 0))
+            port = server.getsockname()[1]
+            server.listen()
+            self.assertTrue(self.check.port_in_use(port))
+
+        self.assertFalse(self.check.port_in_use(port))
+
+    def test_models_are_found_with_or_without_latest(self):
+        self.assertEqual(
+            self.check.missing_models(
+                ["qwen2.5:3b", "nomic-embed-text:latest"],
+                ["qwen2.5:3b", "nomic-embed-text", "other"]
+            ),
+            ["other"]
+        )
+
+    def test_missing_packages_give_a_readable_message(self):
+        """What someone sees when they run app.py with the wrong Python."""
+
+        result = subprocess.run(
+            [
+                sys.executable, "-c",
+                "import sys; sys.modules['gradio'] = None; import app"
+            ],
+            cwd=PROJECT_ROOT, capture_output=True, text=True
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("./run.sh", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 class TestClaimCheck(unittest.TestCase):

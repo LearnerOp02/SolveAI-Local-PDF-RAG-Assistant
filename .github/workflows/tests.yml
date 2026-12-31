@@ -2,7 +2,7 @@ name: Tests
 
 on:
   push:
-    branches: [master]
+    branches: [main]
   pull_request:
 
 permissions:
@@ -22,7 +22,10 @@ jobs:
           cache: pip
 
       - name: Install dependencies
-        run: pip install -r requirements.txt coverage
+        run: pip install -r requirements.txt -r requirements-dev.txt -c constraints.txt
+
+      - name: Lint
+        run: python -m pyflakes app.py config.py src tests scripts
 
       # The model is mocked, so Ollama is not needed.
       - name: Run tests

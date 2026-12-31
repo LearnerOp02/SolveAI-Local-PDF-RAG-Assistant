@@ -1,0 +1,3 @@
+# Tools for working on SolveAI. Not needed to run it.
+coverage==7.18.1
+pyflakes==4.1.0

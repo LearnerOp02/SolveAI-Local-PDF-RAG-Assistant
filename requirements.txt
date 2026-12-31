@@ -1,4 +1,5 @@
-# Core application (Python 3.11 or newer)
+# Core application (Python 3.12). Exact versions of everything these
+# pull in are listed in constraints.txt.
 gradio==6.34.0
 chromadb==1.5.9
 ollama==0.6.5
@@ -7,5 +8,6 @@ pypdf==7.4.2
 cryptography==51.0.1
 python-dotenv==1.2.5
 # Run the optional model that catches reversed statements.
+numpy==2.6.0
 onnxruntime==1.32.0
 tokenizers==1.0.1

@@ -10,8 +10,14 @@ from pathlib import Path
 # data and looks up the public IP address.
 os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
 
-import gradio as gr
-from gradio.utils import get_upload_folder
+try:
+    import gradio as gr
+    from gradio.utils import get_upload_folder
+except ModuleNotFoundError:
+    raise SystemExit(
+        "SolveAI's packages are not installed for this Python.\n"
+        "Start it with ./run.sh (first time: ./setup.sh)."
+    )
 
 from config import MAX_PDF_SIZE_MB
 from src.rag_pipeline import RAGPipeline

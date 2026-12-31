@@ -12,6 +12,13 @@ Powered by a Retrieval-Augmented Generation (RAG) pipeline, SolveAI combines loc
 
 The application features a premium, Apple-inspired dark interface designed for a clean, modern and responsive user experience.
 
+**Quick start (macOS, with [Ollama](https://ollama.com/) and Python 3.12 installed):**
+
+```bash
+./setup.sh
+./run.sh
+```
+
 ---
 
 ## Demo
@@ -32,6 +39,8 @@ SolveAI features a redesigned interface with four main sections:
 - **Manage** – Review, refresh and delete indexed documents.
 
 ### Application Screenshots
+
+Taken with a short set of sample notes.
 
 **1. Dashboard**
 
@@ -164,8 +173,8 @@ Review indexed documents, inspect database information and safely delete selecte
 
 | Component | Technology |
 |---|---|
-| Programming Language | Python |
-| User Interface | Gradio |
+| Programming Language | Python 3.12 |
+| User Interface | Gradio 6 |
 | Language Model | Ollama – `qwen2.5:3b` |
 | Embedding Model | Ollama – `nomic-embed-text` |
 | Vector Database | ChromaDB |
@@ -174,6 +183,7 @@ Review indexed documents, inspect database information and safely delete selecte
 | Configuration | python-dotenv |
 | Testing | unittest |
 | Code Coverage | coverage.py |
+| Linting | pyflakes |
 | Version Control | Git and GitHub |
 
 ---
@@ -237,17 +247,26 @@ SolveAI follows a modular Retrieval-Augmented Generation architecture.
 SolveAI/
 │
 ├── .github/
+│   ├── dependabot.yml
 │   └── workflows/
 │       └── tests.yml
+│
+├── setup.sh             first-time setup
+├── run.sh               start the app
+├── test.sh              lint and tests
 ├── app.py
 ├── config.py
-├── requirements.txt
+├── requirements.txt     what SolveAI needs
+├── requirements-dev.txt tools for development
+├── constraints.txt      exact version of every package
 ├── .env.example
 ├── .gitignore
 ├── README.md
-├── models/              (downloaded, not in Git)
 ├── SECURITY.md
 ├── LICENSE
+│
+├── scripts/
+│   └── check_setup.py   checks made by run.sh
 │
 ├── src/
 │   ├── __init__.py
@@ -275,10 +294,11 @@ SolveAI/
 │       ├── upload-documents.png
 │       └── manage-documents.png
 │
-├── data/
-│
-└── database/
-    └── chroma_db/
+│   Created on your computer and not in Git:
+├── .venv/               Python environment
+├── .env                 your settings
+├── database/chroma_db/  indexed documents
+└── models/              optional checking model
 ```
 
 **Important directories:**
@@ -290,22 +310,19 @@ SolveAI/
 - `src/evidence.py` and `src/question_analysis.py` – Text rules that check answers and read questions.
 - `tests/` – Automated unit tests.
 - `docs/screenshots/` – Application screenshots used in this README.
-- `data/` – Local document storage.
 - `database/chroma_db/` – Persistent ChromaDB storage.
 
 The virtual environment, private environment configuration and local database files are excluded from Git.
 
 ---
 
-## Requirements
+## Prerequisites
 
-Before installing SolveAI, ensure you have:
-
-- Python 3.11 or later (tested with 3.12).
-- Ollama installed.
-- Git installed.
-- Sufficient disk space for language models and indexed documents.
-- A system capable of running the selected local AI models.
+- macOS. The setup and start scripts were tested on Apple silicon.
+- [Python 3.12](https://www.python.org/): `brew install python@3.12`
+- [Ollama](https://ollama.com/), running.
+- Git.
+- Disk space for the models (about 2.2 GB) and your documents.
 
 ---
 
@@ -315,86 +332,69 @@ Before installing SolveAI, ensure you have:
 
 ```bash
 git clone https://github.com/LearnerOp02/SolveAI-Local-PDF-RAG-Assistant.git
-```
-
-Navigate to the project directory:
-
-```bash
 cd SolveAI-Local-PDF-RAG-Assistant
 ```
 
-### 2. Create a virtual environment
+### 2. Run the setup script
 
 ```bash
-python3.12 -m venv .venv
+./setup.sh
 ```
 
-Activate the environment.
+It creates a virtual environment in `.venv`, installs the exact package versions from `constraints.txt` and copies `.env.example` to `.env` if you have none. It is safe to run again.
 
-**macOS / Linux**
-
-```bash
-source .venv/bin/activate
-```
-
-**Windows**
-
-```powershell
-.venv\Scripts\activate
-```
-
-### 3. Install dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-### 4. Install and configure Ollama
-
-Download Ollama:
-
-https://ollama.com/
-
-Pull the required models:
+### 3. Download the models
 
 ```bash
 ollama pull qwen2.5:3b
 ollama pull nomic-embed-text
 ```
 
-Ensure Ollama is running before launching SolveAI.
+### 4. Start SolveAI
+
+```bash
+./run.sh
+```
+
+The browser opens at `http://127.0.0.1:7860`. Stop the app with `Ctrl+C`.
+
+`run.sh` uses the environment in `.venv` directly, so there is nothing to activate. Before starting, it checks that the installed packages match `requirements.txt`.
 
 ### Optional: catch reversed statements
 
-Download a small model (about 84 MB, Apache 2.0) that spots answers saying the opposite of their source:
-
 ```bash
-python -m src.claim_check
+./setup.sh --claim-check
 ```
 
-It runs on your computer. Without it, answers are checked by words and numbers only. In a test on 82 statements from real answers it flagged none of them wrongly and caught about half of the same statements with their meaning reversed. It does not catch swapped numbers. The downloaded file is the Arm (Apple silicon) version.
+This downloads a small model (about 84 MB, Apache 2.0) that spots answers saying the opposite of their source. It runs on your computer. Without it, answers are checked by words and numbers only. In a test on 82 statements from real answers it flagged none of them wrongly and caught about half of the same statements with their meaning reversed. It does not catch swapped numbers. The downloaded file is the Arm (Apple silicon) version.
 
-### 5. Configure environment variables
-
-Create your local environment file:
+### Manual setup, without the scripts
 
 ```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt -c constraints.txt
 cp .env.example .env
-```
-
-The `.env` file contains configuration for language models, embeddings, retrieval and persistent database storage.
-
-### 6. Run the application
-
-```bash
 python app.py
 ```
 
-Open the following address in your browser:
+After `source .venv/bin/activate`, `python app.py` works in that terminal until you close it. On Windows or Linux use this manual route (on Windows, activate with `.venv\Scripts\activate`); it has not been tested there.
 
-```text
-http://127.0.0.1:7860
-```
+---
+
+## Troubleshooting
+
+| Message or problem | What to do |
+|---|---|
+| `command not found: python` | macOS has no `python` command by default. Use `./run.sh`. |
+| `SolveAI's packages are not installed for this Python` | You ran `app.py` with another Python. Use `./run.sh`. |
+| `SolveAI is not set up yet` | Run `./setup.sh`. |
+| `The environment does not match requirements.txt` | Run `./setup.sh` again. |
+| `.venv uses Python ..., not 3.12` | Delete the `.venv` folder and run `./setup.sh`. |
+| `Port 7860 is busy` | SolveAI is probably already running. Open the address, or stop the other copy. |
+| `Ollama is not running` | Open the Ollama app, then ask again. |
+| `Model '...' is missing` | Run the `ollama pull` command shown. |
+| `permission denied: ./run.sh` | Run `chmod +x run.sh setup.sh test.sh`. |
 
 ---
 
@@ -445,26 +445,19 @@ Configuration values are validated during application initialization.
 
 ## Running Tests
 
-Run the complete automated test suite:
-
 ```bash
-python -m unittest tests.test_pipeline -v
+./test.sh
 ```
 
-Run tests with code coverage:
+This lints the code and runs the unit tests with a coverage report. Ollama is not needed, and the tests use a temporary database. Add `-v` to see each test.
 
-```bash
-coverage run -m unittest tests.test_pipeline
-coverage report -m
-```
-
-GitHub Actions runs the same tests on every push to `master` and on every pull request. Ollama is not needed for them.
+GitHub Actions runs the same checks on every push to `main` and on every pull request.
 
 ### Testing Status
 
 The Step 14 backend and RAG pipeline test suite reached:
 
-**202 passing tests.**
+**207 passing tests.**
 
 The suite includes tests covering:
 
@@ -490,7 +483,25 @@ python tests/benchmark_rag.py
 
 The questions expect the disk-management PDF to be indexed.
 
-Run the tests again after making application changes to verify the current version.
+---
+
+## Development Workflow
+
+`main` is the only long-lived branch.
+
+```bash
+git switch main
+git pull
+git switch -c my-change     # work on a short-lived branch
+./test.sh
+git add <files>
+git commit -m "Describe the change"
+git push -u origin my-change
+```
+
+Open a pull request on GitHub, merge it once the tests pass, then delete the branch.
+
+**Changing a package version:** edit it in both `requirements.txt` and `constraints.txt`, run `./setup.sh`, then `./test.sh`. A test fails if the two files disagree.
 
 ---
 
