@@ -23,6 +23,7 @@ from src.document_loader import load_pdf
 from src.text_splitter import split_text
 from src.vector_store import VectorStore
 from src.rag_pipeline import RAGPipeline
+from src import claim_check
 from src.topics import drop_other_topics, find_heading, named_topics
 from src.overview import is_overview_question, sample_passages
 from src.embeddings import (
@@ -3662,6 +3663,89 @@ class TestInterface(unittest.TestCase):
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
+# Other tests must behave the same whether or not the model was downloaded.
+REAL_MODEL_DIR = claim_check.MODEL_DIR
+claim_check.MODEL_DIR = Path(TEST_DATABASE) / "no-model"
+
+
+class TestClaimCheck(unittest.TestCase):
+    """Statements that reverse what their source says."""
+
+    CITATIONS = [{
+        "citation_id": "C1",
+        "excerpt": (
+            "SSTF may lead to starvation if a constant stream of requests "
+            "arrives for the same area of the disk."
+        )
+    }]
+
+    def remove(self, answer, wrong):
+        with patch.object(claim_check, "available", return_value=True), \
+                patch.object(
+                    claim_check, "contradicts",
+                    side_effect=lambda claim, passages: wrong in claim
+                ):
+            return RAGPipeline._remove_contradictions(answer, self.CITATIONS)
+
+    def test_contradicted_sentence_is_removed_and_reported(self):
+        answer = self.remove(
+            "- SSTF may cause starvation [C1].\n"
+            "- SSTF never makes requests wait [C1].", "never"
+        )
+
+        self.assertEqual(
+            answer,
+            "- SSTF may cause starvation [C1].\n\n_One statement was "
+            "removed for disagreeing with the cited source._"
+        )
+
+    def test_nothing_left_says_so(self):
+        answer = self.remove("SSTF never makes requests wait. [C1]", "never")
+
+        self.assertIn("disagreed with the sources", answer)
+
+    def test_untouched_answers_keep_their_layout(self):
+        answer = "## SSTF\n\n- SSTF may cause starvation. [C1]"
+
+        self.assertEqual(self.remove(answer, "never"), answer)
+
+    def test_without_the_model_nothing_changes(self):
+        answer = "SSTF never makes requests wait [C1]."
+
+        self.assertFalse(claim_check.available())
+        self.assertFalse(claim_check.contradicts(answer, ["x"]))
+        self.assertEqual(
+            RAGPipeline._remove_contradictions(answer, self.CITATIONS), answer
+        )
+
+    def test_download_rejects_an_unexpected_file(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            claim_check, "MODEL_DIR", Path(folder)
+        ), patch.object(
+            claim_check.urllib.request, "urlopen",
+            return_value=io.BytesIO(b"something else")
+        ):
+            with self.assertRaisesRegex(RuntimeError, "checksum"):
+                claim_check.download()
+
+            self.assertFalse(claim_check.available())
+
+    @unittest.skipUnless(
+        all((REAL_MODEL_DIR / name).is_file() for name in claim_check.FILES),
+        "checking model not downloaded"
+    )
+    def test_model_tells_a_reversed_statement_from_a_true_one(self):
+        source = [self.CITATIONS[0]["excerpt"]]
+
+        with patch.object(claim_check, "MODEL_DIR", REAL_MODEL_DIR):
+            self.assertTrue(claim_check.contradicts(
+                "SSTF does not lead to starvation.", source
+            ))
+            self.assertFalse(claim_check.contradicts(
+                "SSTF may cause starvation.", source
+            ))
+
+
 SCAN_PAGE = (
     "Advantages-\nIt does not lead to starvation.\nDisadvantages-\n"
     "It causes long waiting time for cylinders just visited.\n"
@@ -3797,45 +3881,49 @@ class TestOverview(unittest.TestCase):
             [item["sources"][0]["page"] for item in passages], [3]
         )
 
-    def test_summary_uses_samples_and_lists_only_cited_passages(self):
+    def summarize(self, replies, **options):
         with patch.object(self.pipeline, "retrieve") as mock_retrieve, patch(
-            "src.rag_pipeline.ollama.chat",
-            return_value=reply(
-                "Topic 1 explains operating systems [C1]."
-            )
+            "src.rag_pipeline.ollama.chat", side_effect=replies
         ) as mock_chat:
-            result = self.pipeline.answer("Summarize the key points.")
+            result = self.pipeline.answer(
+                "Summarize the key points.", **options
+            )
 
         mock_retrieve.assert_not_called()
-        mock_chat.assert_called_once()
+        return result, mock_chat.call_args_list
+
+    def test_every_stretch_gets_its_own_cited_bullet(self):
+        result, calls = self.summarize(
+            [reply(f"- Part {word} teaches scheduling [C99].") for word in (
+                "one", "two", "three", "four", "five", "six", "seven"
+            )]
+        )
+        lines = result["answer"].splitlines()
+
+        self.assertEqual(len(calls), 7)
+        self.assertEqual(len(lines), 7)
+
+        # The pipeline cites what each sentence was written from.
+        self.assertEqual(lines[0], "- Part one teaches scheduling [C1][C2].")
+        self.assertNotIn("[C99]", result["answer"])
+        cited = set(re.findall(r"C\d+", result["answer"]))
         self.assertEqual(
-            [item["citation_id"] for item in result["citations"]], ["C1"]
+            {item["citation_id"] for item in result["citations"]}, cited
         )
         self.assertIsNone(result["citations"][0]["similarity"])
 
-    def test_numbering_lines_are_not_treated_as_citations(self):
-        with patch(
-            "src.rag_pipeline.ollama.chat",
-            return_value=reply(
-                "- Each topic explains operating systems.\n- [C9]\n"
-                "- Each topic is a real passage of the notes.\n[C8][C7]"
-            )
-        ):
-            result = self.pipeline.answer("Summarize the key points.")
+    def test_unusable_section_sentences_are_left_out(self):
+        result, _ = self.summarize([
+            reply("It covers memory."),
+            reply("It lists 999999 devices."),
+            reply("The passages do not provide this information."),
+            reply("This one was cut off before the"),
+            reply("It covers files."),
+            reply(""),
+            reply("")
+        ])
 
-        self.assertNotRegex(result["answer"], r"(?m)^[-\s]*\[C\d+\]")
-        self.assertEqual(result["answer"].count("\n"), 1)
-
-    def test_long_runs_of_citations_are_shortened(self):
-        for answer, expected in (
-            ("A [C1][C2][C3][C4][C5].", "A [C1][C2][C3]."),
-            ("A [C1], [C2], [C3], and [C4].", "A [C1], [C2], [C3]."),
-            ("A [C1][C2].", "A [C1][C2].")
-        ):
-            with self.subTest(answer):
-                self.assertEqual(
-                    RAGPipeline._limit_citations(answer), expected
-                )
+        self.assertEqual(len(result["answer"].splitlines()), 2)
 
     def test_summary_is_shown_without_a_similarity_score(self):
         import app

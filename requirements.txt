@@ -1,4 +1,4 @@
-# Core application (Python 3.10 or newer)
+# Core application (Python 3.11 or newer)
 gradio==6.34.0
 chromadb==1.5.9
 ollama==0.6.5
@@ -6,3 +6,6 @@ pypdf==7.4.2
 # Lets pypdf open AES-encrypted PDFs.
 cryptography==51.0.1
 python-dotenv==1.2.5
+# Run the optional model that catches reversed statements.
+onnxruntime==1.32.0
+tokenizers==1.0.1

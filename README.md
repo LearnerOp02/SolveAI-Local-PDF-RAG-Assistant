@@ -245,11 +245,13 @@ SolveAI/
 ├── .env.example
 ├── .gitignore
 ├── README.md
+├── models/              (downloaded, not in Git)
 ├── SECURITY.md
 ├── LICENSE
 │
 ├── src/
 │   ├── __init__.py
+│   ├── claim_check.py
 │   ├── document_loader.py
 │   ├── embeddings.py
 │   ├── evidence.py
@@ -299,7 +301,7 @@ The virtual environment, private environment configuration and local database fi
 
 Before installing SolveAI, ensure you have:
 
-- Python 3.10 or later (tested with 3.12).
+- Python 3.11 or later (tested with 3.12).
 - Ollama installed.
 - Git installed.
 - Sufficient disk space for language models and indexed documents.
@@ -361,6 +363,16 @@ ollama pull nomic-embed-text
 ```
 
 Ensure Ollama is running before launching SolveAI.
+
+### Optional: catch reversed statements
+
+Download a small model (about 84 MB, Apache 2.0) that spots answers saying the opposite of their source:
+
+```bash
+python -m src.claim_check
+```
+
+It runs on your computer. Without it, answers are checked by words and numbers only. In a test on 82 statements from real answers it flagged none of them wrongly and caught about half of the same statements with their meaning reversed. It does not catch swapped numbers. The downloaded file is the Arm (Apple silicon) version.
 
 ### 5. Configure environment variables
 
@@ -452,7 +464,7 @@ GitHub Actions runs the same tests on every push to `master` and on every pull r
 
 The Step 14 backend and RAG pipeline test suite reached:
 
-**197 passing tests.**
+**202 passing tests.**
 
 The suite includes tests covering:
 
@@ -494,7 +506,7 @@ Run the tests again after making application changes to verify the current versi
 - Duplicate detection uses document content rather than filenames.
 - Chat history is maintained within the current Gradio session and is not permanently stored.
 - Similarity scores represent retrieval similarity, not factual confidence.
-- Summaries are built from samples of each document, so small details can be left out.
+- Summaries have one bullet for each stretch of a document, written from samples, so small details can be left out.
 - Evidence verification reduces unsupported answers but cannot guarantee that every generated statement is correct.
 - Always review important answers against the original cited PDF passages.
 

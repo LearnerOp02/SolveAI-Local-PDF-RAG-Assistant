@@ -48,3 +48,6 @@ htmlcov/
 
 # Generated modernization tooling
 .github/modernize/
+
+# Downloaded checking model
+models/

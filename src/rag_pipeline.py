@@ -14,6 +14,7 @@ from config import (
     SIMILARITY_THRESHOLD,
     TOP_K
 )
+from src import claim_check
 from src.document_loader import load_pdf
 from src.text_splitter import split_text
 from src.overview import (
@@ -27,10 +28,10 @@ from src.embeddings import (
     generate_query_embedding
 )
 from src.vector_store import VectorStore
-from src.evidence import EvidenceChecking
+from src.evidence import EvidenceChecking, LIMITATION_PATTERN
 from src.prompts import (
     ANSWER_SYSTEM_PROMPT,
-    OVERVIEW_REQUIREMENTS,
+    OVERVIEW_SECTION_PROMPT,
     ANSWER_REQUIREMENTS
 )
 from src.question_analysis import QuestionAnalysis
@@ -49,20 +50,16 @@ MULTI_PART_EXTRA_CHUNKS = 2
 # Most passages sampled for a question about the documents as a whole.
 OVERVIEW_PASSAGES = 14
 
-# A line holding nothing but citations.
-CITATION_ONLY_LINE = re.compile(
-    r"^[ \t]*(?:[-*+][ \t]*)?(?:\[C\d+\][ \t,]*)+\n?",
-    re.MULTILINE
-)
+# An overview has one bullet for each pair of sampled passages, so that no
+# part of a document is squeezed into a sentence about something else.
+SECTION_PASSAGES = 2
+SECTION_TOKENS = 90
 
 # --------------------------------------------------
 # Prompts
 # --------------------------------------------------
 # The system prompt never changes, so Ollama can reuse its processed form
 # between questions. Keep anything question-specific out of it.
-
-# A short overview needs far less than a detailed answer.
-OVERVIEW_TOKENS = 450
 
 class RAGPipeline(QuestionAnalysis, EvidenceChecking):
     """
@@ -161,6 +158,7 @@ class RAGPipeline(QuestionAnalysis, EvidenceChecking):
                 temperature=0,
                 max_tokens=1
             )
+            claim_check.contradicts("The model loads.", ["It is ready."])
 
         except Exception as error:
             print(f"Models were not preloaded: {error}")
@@ -580,8 +578,7 @@ Standalone search question:
         return passages
 
     def _apply_verification(
-        self, question, answer, context, citations, allow_correction=True,
-        on_check=None
+        self, question, answer, context, citations, on_check=None
     ):
         """
         Make sure the answer is supported by the retrieved passages.
@@ -601,12 +598,12 @@ Standalone search question:
             " ".join(citation["excerpt"] for citation in citations)
         )
 
-        if allow_correction and (len(unsupported) * 2 > claims or any(
+        if len(unsupported) * 2 > claims or any(
             not self._numbers(
                 self._strip_source_references(sentence)
             ) <= known_numbers
             for sentence in unsupported
-        )):
+        ):
             if on_check:
                 on_check()
 
@@ -769,6 +766,100 @@ comments about the verification.
 
         return sample_passages(chunks, limit)
 
+    def _write_overview(self, question, citations, on_text=None):
+        """
+        Summarise the documents one stretch at a time.
+
+        Every part gets its own bullet, and the citations are attached
+        here, so nothing is skipped or cited from somewhere else.
+        """
+
+        documents = {}
+
+        for citation in citations:
+            source = citation["sources"][0]
+            key = source.get("document_id") or source["source"]
+            documents.setdefault(key, []).append(citation)
+
+        lines = []
+
+        for items in documents.values():
+            if len(documents) > 1:
+                lines.append(f"**{items[0]['sources'][0]['source']}**")
+
+            count = -(-len(items) // SECTION_PASSAGES)
+
+            for number in range(count):
+                group = items[
+                    number * len(items) // count:
+                    (number + 1) * len(items) // count
+                ]
+                sentence = self._summarize_section(
+                    question,
+                    group,
+                    None if on_text is None else (
+                        lambda text: on_text(
+                            "\n".join(lines + [f"- {text}"])
+                        )
+                    )
+                )
+
+                if sentence:
+                    marks = "".join(
+                        f"[{item['citation_id']}]" for item in group[:3]
+                    )
+                    lines.append(f"- {sentence} {marks}.")
+
+        if not any(line.startswith("- ") for line in lines):
+            return "I couldn't write a summary of these documents."
+
+        return "\n".join(lines)
+
+    def _summarize_section(self, question, group, on_text):
+        """Return one sentence about some passages, or "" if unusable."""
+
+        passages = "\n\n".join(item["excerpt"] for item in group)
+
+        try:
+            response = self._chat(
+                [
+                    {"role": "system", "content": OVERVIEW_SECTION_PROMPT},
+                    {
+                        "role": "user",
+                        "content": (
+                            f"<passages>\n{passages}\n</passages>\n\n"
+                            f"Request: {question}"
+                        )
+                    }
+                ],
+                temperature=0.1,
+                max_tokens=SECTION_TOKENS,
+                on_text=on_text
+            )
+
+        except Exception as error:
+            raise RuntimeError(
+                "Answer generation failed: "
+                f"{self._ollama_error_message(error)}"
+            ) from error
+
+        text = re.sub(
+            r"\s*\[C\d+\]", "", response["message"]["content"]
+        ).strip()
+        text = text.split("\n")[0].lstrip("-*\u2022 ").strip()
+
+        # A sentence cut off by the token limit is left out.
+        sentences = re.findall(r".+?[.!?](?=\s|$)", text)
+        sentence = sentences[0] if sentences else ""
+
+        if (
+            LIMITATION_PATTERN.search(sentence)
+            or not self._numbers(sentence) <= self._numbers(passages)
+        ):
+            return ""
+
+        return sentence.rstrip(".!?")
+
     def answer(
         self, question, chat_history=None, top_k=TOP_K,
         on_text=None, on_check=None
@@ -887,109 +978,102 @@ comments about the verification.
 
         context = "\n".join(context_parts)
 
-        parts = self._split_question(question)
-
-        question_text = question
-
-        if retrieval_query != question:
-            question_text += (
-                "\n(In this conversation, this means: "
-                f"{retrieval_query})"
-            )
-
-        if len(parts) > 1 and not overview:
-            question_text += (
-                "\n\nAnswer each of these parts briefly, in your own "
-                "words and without quoting:\n"
-                + "\n".join(
-                    f"{number}. {part}"
-                    for number, part in enumerate(parts, start=1)
-                )
-            )
-
-        requirements = (
-            OVERVIEW_REQUIREMENTS if overview else ANSWER_REQUIREMENTS
-        )
-
-        user_prompt = (
-            "RETRIEVED DOCUMENT EVIDENCE:\n\n"
-            f"<document_context>\n{context}\n</document_context>\n\n"
-            f"{requirements}\n\n"
-            f"USER QUESTION:\n{question_text}"
-        )
-
-        messages = [
-            {
-                "role": "system",
-                "content": ANSWER_SYSTEM_PROMPT
-            }
-        ]
-
-        # The rewritten question already carries the context. The latest
-        # exchange is only needed when a follow-up was not rewritten.
-        if (
-            not overview
-            and retrieval_query == question
-            and self._needs_query_rewriting(question)
-        ):
-            messages.extend(full_history[-2:])
-
-        messages.append({
-            "role": "user",
-            "content": user_prompt
-        })
-
-        try:
-            response = self._chat(
-                messages,
-                temperature=0.1,
-                max_tokens=(
-                    min(OVERVIEW_TOKENS, MAX_ANSWER_TOKENS)
-                    if overview else MAX_ANSWER_TOKENS
-                ),
-                on_text=on_text
-            )
-
-            generated_answer = (
-                response["message"]["content"].strip()
-            )
-
-            if not generated_answer:
-                raise RuntimeError(
-                    "Ollama returned an empty answer."
-                )
-
-        except Exception as error:
-            raise RuntimeError(
-                "Answer generation failed: "
-                f"{self._ollama_error_message(error)}"
-            ) from error
-
-        # Validate citation markers.
         valid_citation_ids = {
             citation["citation_id"]
             for citation in citations
         }
 
-        # In overviews the model sometimes numbers its bullets as "[C1]",
-        # "[C2]" on lines of their own. Those are not citations.
         if overview:
-            generated_answer = CITATION_ONLY_LINE.sub(
-                "", generated_answer
-            ).strip()
+            generated_answer = self._write_overview(
+                question, citations, on_text
+            )
 
-        generated_answer = self._apply_verification(
-            question=retrieval_query,
-            answer=generated_answer,
-            context=context,
-            citations=citations,
-            allow_correction=not overview,
-            on_check=on_check
-        )
+        else:
+            parts = self._split_question(question)
 
-        generated_answer = self._remove_claims_about(
-            generated_answer,
-            self._missing_details(retrieval_query, citations)
+            question_text = question
+
+            if retrieval_query != question:
+                question_text += (
+                    "\n(In this conversation, this means: "
+                    f"{retrieval_query})"
+                )
+
+            if len(parts) > 1:
+                question_text += (
+                    "\n\nAnswer each of these parts briefly, in your own "
+                    "words and without quoting:\n"
+                    + "\n".join(
+                        f"{number}. {part}"
+                        for number, part in enumerate(parts, start=1)
+                    )
+                )
+
+            user_prompt = (
+                "RETRIEVED DOCUMENT EVIDENCE:\n\n"
+                f"<document_context>\n{context}\n</document_context>\n\n"
+                f"{ANSWER_REQUIREMENTS}\n\n"
+                f"USER QUESTION:\n{question_text}"
+            )
+
+            messages = [
+                {
+                    "role": "system",
+                    "content": ANSWER_SYSTEM_PROMPT
+                }
+            ]
+
+            # The rewritten question already carries the context. The latest
+            # exchange is only needed when a follow-up was not rewritten.
+            if (
+                retrieval_query == question
+                and self._needs_query_rewriting(question)
+            ):
+                messages.extend(full_history[-2:])
+
+            messages.append({
+                "role": "user",
+                "content": user_prompt
+            })
+
+            try:
+                response = self._chat(
+                    messages,
+                    temperature=0.1,
+                    max_tokens=MAX_ANSWER_TOKENS,
+                    on_text=on_text
+                )
+
+                generated_answer = (
+                    response["message"]["content"].strip()
+                )
+
+                if not generated_answer:
+                    raise RuntimeError(
+                        "Ollama returned an empty answer."
+                    )
+
+            except Exception as error:
+                raise RuntimeError(
+                    "Answer generation failed: "
+                    f"{self._ollama_error_message(error)}"
+                ) from error
+
+            generated_answer = self._apply_verification(
+                question=retrieval_query,
+                answer=generated_answer,
+                context=context,
+                citations=citations,
+                on_check=on_check
+            )
+
+            generated_answer = self._remove_claims_about(
+                generated_answer,
+                self._missing_details(retrieval_query, citations)
+            )
+
+        generated_answer = self._remove_contradictions(
+            generated_answer, citations
         )
 
         used_citation_ids = set(
@@ -1008,7 +1092,6 @@ comments about the verification.
 
         # An overview samples many passages; list only those it relies on.
         if overview:
-            generated_answer = self._limit_citations(generated_answer)
             used = set(re.findall(r"\[(C\d+)\]", generated_answer))
             citations = [
                 citation for citation in citations

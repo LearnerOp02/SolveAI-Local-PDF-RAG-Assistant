@@ -7,6 +7,7 @@ import re
 import unicodedata
 from itertools import combinations
 
+from src import claim_check
 from src.question_analysis import (
     STOPWORDS
 )
@@ -180,15 +181,76 @@ class EvidenceChecking:
         )
 
     @staticmethod
-    def _limit_citations(answer, most=3):
-        """Shorten long runs of citations, which nobody can check."""
+    def _remove_contradictions(answer, citations):
+        """
+        Remove sentences that say the opposite of the passage they cite,
+        and say that this was done.
+        """
 
-        marker = r"(?:,? (?:and )?)?\[C\d+\]"
+        if not claim_check.available():
+            return answer
 
-        return re.sub(
-            rf"(\[C\d+\](?:{marker}){{{most - 1}}})(?:{marker})+",
-            r"\1",
-            answer
+        passages = {
+            citation["citation_id"]: citation["excerpt"]
+            for citation in citations
+        }
+        removed = 0
+        lines = []
+
+        for line in answer.splitlines():
+            marker = re.match(r"\s*(?:(?:[-*+]|\d+[.)])\s+)?", line).group()
+
+            # Citations written after the full stop belong to the sentence.
+            body = re.sub(
+                r"([.!?])\s*((?:\[C\d+\]\s*)+)",
+                lambda match: f" {match.group(2).strip()}{match.group(1)} ",
+                line[len(marker):]
+            ).strip()
+
+            sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z*\"(])", body)
+            kept = []
+
+            for sentence in sentences:
+                cited = [
+                    passages[citation_id]
+                    for citation_id in re.findall(r"\[(C\d+)\]", sentence)
+                    if citation_id in passages
+                ]
+                claim = re.sub(r"\s*\[C\d+\]|\*\*", "", sentence).strip()
+
+                if (
+                    len(claim.split()) >= MINIMUM_CLAIM_WORDS
+                    and not LIMITATION_PATTERN.search(claim)
+                    and claim_check.contradicts(claim, cited)
+                ):
+                    removed += 1
+                else:
+                    kept.append(sentence)
+
+            if len(kept) == len(sentences):
+                lines.append(line)
+            elif kept:
+                lines.append(marker + " ".join(kept))
+
+        if not removed:
+            return answer
+
+        remaining = "\n".join(lines).strip()
+
+        if not re.search(r"\[C\d+\]", remaining):
+            return (
+                "What was written disagreed with the sources, so it was "
+                "removed. Please read the passages below."
+            )
+
+        subject = (
+            "One statement was" if removed == 1
+            else f"{removed} statements were"
+        )
+
+        return (
+            f"{remaining}\n\n_{subject} removed for disagreeing with the "
+            "cited source._"
         )
 
     @staticmethod
