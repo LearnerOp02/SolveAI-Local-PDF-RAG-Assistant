@@ -34,12 +34,29 @@ class VectorStore:
         if len(set(ids)) != len(ids):
             raise ValueError("Document IDs must be unique.")
 
-        self.collection.upsert(
-            ids=ids,
-            documents=chunks,
-            embeddings=embeddings,
-            metadatas=metadatas
-        )
+        # ChromaDB limits how much one write may hold.
+        size = self.client.get_max_batch_size()
+        stored = 0
+
+        try:
+            for start in range(0, len(ids), size):
+                end = start + size
+                self.collection.upsert(
+                    ids=ids[start:end],
+                    documents=chunks[start:end],
+                    embeddings=embeddings[start:end],
+                    metadatas=metadatas[start:end]
+                )
+                stored = min(end, len(ids))
+
+        except Exception:
+            # A partly stored document would count as already indexed.
+            for start in range(0, stored, size):
+                self.collection.delete(
+                    ids=ids[start:min(start + size, stored)]
+                )
+
+            raise
 
         print(f"Successfully stored {len(chunks)} chunks.")
 
@@ -183,27 +200,6 @@ class VectorStore:
         if deleted_count:
             self.collection.delete(
                 where={"document_id": document_id}
-            )
-
-        return deleted_count
-
-    def delete_by_source(self, source):
-        """
-        Legacy helper: delete records by filename.
-
-        Avoid using this when multiple documents share a filename.
-        """
-
-        existing = self.collection.get(
-            where={"source": source},
-            include=[]
-        )
-
-        deleted_count = len(existing["ids"])
-
-        if deleted_count:
-            self.collection.delete(
-                where={"source": source}
             )
 
         return deleted_count

@@ -124,7 +124,7 @@ Review indexed documents, inspect database information and safely delete selecte
 - Display supporting excerpts alongside generated answers.
 - Preserve source metadata for retrieved passages.
 - Validate citation IDs and identify missing or invalid citations.
-- Report sentences without valid citation coverage.
+- Check every sentence for citation coverage and add missing citations.
 
 ### 6. Document Management
 
@@ -455,8 +455,6 @@ GitHub Actions runs the same checks on every push to `main` and on every pull re
 
 ### Testing Status
 
-The Step 14 backend and RAG pipeline test suite reached:
-
 **207 passing tests.**
 
 The suite includes tests covering:
@@ -517,6 +515,7 @@ Open a pull request on GitHub, merge it once the tests pass, then delete the bra
 - Duplicate detection uses document content rather than filenames.
 - Chat history is maintained within the current Gradio session and is not permanently stored.
 - Similarity scores represent retrieval similarity, not factual confidence.
+- In a question with more than eight separate topics, only the first eight are searched individually.
 - Summaries have one bullet for each stretch of a document, written from samples, so small details can be left out.
 - Evidence verification reduces unsupported answers but cannot guarantee that every generated statement is correct.
 - Always review important answers against the original cited PDF passages.

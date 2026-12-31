@@ -423,6 +423,12 @@ def as_html(text):
     return text.replace("$", "&#36;").replace("![", "!&#91;")
 
 
+def page_label(page):
+    """Name the page, unless it was never recorded."""
+
+    return "" if page is None else f", page {as_html(page)}"
+
+
 def format_reference(citation):
     """One source, folded away until the reader opens it."""
 
@@ -433,7 +439,7 @@ def format_reference(citation):
     lines = [
         '<details class="source">',
         f"<summary>[{citation['citation_id']}] "
-        f"{as_html(first['source'])}, page {as_html(first['page'])}"
+        f"{as_html(first['source'])}{page_label(first['page'])}"
         f"{more}</summary>",
         f"<blockquote>{as_html(citation['excerpt'])}</blockquote>"
     ]
@@ -451,8 +457,8 @@ def format_reference(citation):
         identifier = f" (ID {as_html(document_id[:8])})" if document_id else ""
 
         lines.append(
-            f"<p>{as_html(source['source'])}{identifier}, "
-            f"page {as_html(source['page'])}</p>"
+            f"<p>{as_html(source['source'])}{identifier}"
+            f"{page_label(source['page'])}</p>"
         )
 
     lines.append("</details>")

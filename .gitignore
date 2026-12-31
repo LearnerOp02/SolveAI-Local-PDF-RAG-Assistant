@@ -43,7 +43,7 @@ htmlcov/
 # Backup files
 *.backup
 *_backup*.py
-# Local IDE settings
+# Editor settings and tooling
 .vscode/
 
 # Generated modernization tooling

@@ -10,6 +10,7 @@ from config import (
     KEEP_ALIVE,
     MAX_ANSWER_TOKENS,
     MAX_QUESTION_LENGTH,
+    MAX_SEARCHED_TOPICS,
     OLLAMA_MODEL,
     SIMILARITY_THRESHOLD,
     TOP_K
@@ -477,7 +478,7 @@ Standalone search question:
             part
             for part in self._split_question(question)
             if self._names_a_topic(part) and not self._has_reference(part)
-        ]
+        ][:MAX_SEARCHED_TOPICS]
 
         queries = [question]
         limit = top_k
@@ -877,6 +878,9 @@ comments about the verification.
             raise ValueError("Question cannot be empty.")
 
         question = question.strip()
+
+        if not re.search(r"\w", question):
+            raise ValueError("Please type a question in words.")
 
         if len(question) > MAX_QUESTION_LENGTH:
             raise ValueError(

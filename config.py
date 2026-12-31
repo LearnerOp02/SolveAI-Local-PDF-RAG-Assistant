@@ -141,6 +141,11 @@ SIMILARITY_THRESHOLD = get_float(
 )
 
 
+# A question with more parts than this is still answered, but only this
+# many are searched separately, so that the passages fit the prompt.
+MAX_SEARCHED_TOPICS = 8
+
+
 # ============================================================
 # INPUT LIMITS
 # ============================================================
@@ -212,10 +217,11 @@ if not 0 < MAX_ANSWER_TOKENS < CONTEXT_WINDOW:
     )
 
 # Ollama silently cuts prompts that do not fit. Estimate three characters
-# per token, 1500 tokens of instructions and two extra passages for
-# questions with several parts.
+# per token, 1500 tokens of instructions and the most passages a question
+# with several parts can bring.
 if (
-    (CHUNK_SIZE * (TOP_K + 2) + MAX_QUESTION_LENGTH) / 3
+    (CHUNK_SIZE * max(TOP_K + 2, MAX_SEARCHED_TOPICS)
+     + MAX_QUESTION_LENGTH) / 3
     + 1500
     + MAX_ANSWER_TOKENS
     > CONTEXT_WINDOW
@@ -230,32 +236,3 @@ if not 0.0 <= SIMILARITY_THRESHOLD <= 1.0:
     raise ValueError(
         "SIMILARITY_THRESHOLD must be between 0.0 and 1.0."
     )
-
-
-# ============================================================
-# CONFIGURATION SUMMARY
-# ============================================================
-
-def print_config():
-    """Display the active configuration."""
-
-    print("\n========== SOLVEAI CONFIGURATION ==========")
-
-    print(f"Project directory: {PROJECT_ROOT}")
-    print(f"LLM model: {OLLAMA_MODEL}")
-    print(f"Embedding model: {EMBEDDING_MODEL}")
-
-    print(f"ChromaDB path: {CHROMA_PATH}")
-    print(f"Collection name: {COLLECTION_NAME}")
-
-    print(f"Chunk size: {CHUNK_SIZE}")
-    print(f"Chunk overlap: {CHUNK_OVERLAP}")
-    print(f"Top K: {TOP_K}")
-
-    print(
-        f"Similarity threshold: "
-        f"{SIMILARITY_THRESHOLD}"
-    )
-
-    print("Configuration validation: PASSED")
-    print("===========================================\n")

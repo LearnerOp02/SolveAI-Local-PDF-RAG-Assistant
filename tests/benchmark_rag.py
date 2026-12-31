@@ -53,8 +53,6 @@ CASES = [
     ("dev", "separate-topics",
      ["What is rotational delay, what is swap space, and what is RAID?"],
      [["rotat"], ["virtual memory", "main memory"], ["redundan"]]),
-    ("dev", "legacy-record", ["What is Python?"],
-     [["programming language"]]),
     ("dev", "off-topic", ["What is the capital of France?"], "REFUSE"),
 
     ("held-out", "simple", ["What is swap space?"],

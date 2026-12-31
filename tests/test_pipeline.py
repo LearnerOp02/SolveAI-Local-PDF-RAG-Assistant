@@ -37,7 +37,8 @@ from config import (
     EMBEDDING_MODEL,
     KEEP_ALIVE,
     MAX_ANSWER_TOKENS,
-    MAX_QUESTION_LENGTH
+    MAX_QUESTION_LENGTH,
+    MAX_SEARCHED_TOPICS
 )
 
 
@@ -659,24 +660,6 @@ class TestVectorStore(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             self.store.delete_by_document_id("")
-
-    def test_delete_by_source(self):
-        """Legacy deletion by filename should work."""
-
-        self.store.add_documents(
-            chunks=["Legacy content"],
-            embeddings=[[0.1, 0.2, 0.3]],
-            metadatas=[
-                {"source": "legacy.pdf", "page": 1}
-            ],
-            ids=["legacy_chunk1"]
-        )
-
-        deleted = self.store.delete_by_source("legacy.pdf")
-
-        self.assertEqual(deleted, 1)
-        self.assertEqual(self.store.count_documents(), 0)
-
 
 class TestRAGPipeline(unittest.TestCase):
 
@@ -3667,6 +3650,91 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Other tests must behave the same whether or not the model was downloaded.
 REAL_MODEL_DIR = claim_check.MODEL_DIR
 claim_check.MODEL_DIR = Path(TEST_DATABASE) / "no-model"
+
+
+class TestLimits(unittest.TestCase):
+    """Very large documents, very long questions and incomplete records."""
+
+    def store(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+
+        with patch("src.vector_store.CHROMA_PATH", folder.name):
+            return VectorStore()
+
+    def add(self, store, count):
+        store.add_documents(
+            [f"chunk {number}" for number in range(count)],
+            [[1.0, 0.0]] * count,
+            [{"source": "big.pdf", "document_id": "big", "page": 1}] * count,
+            [str(number) for number in range(count)]
+        )
+
+    def test_document_larger_than_one_database_write(self):
+        store = self.store()
+
+        with patch.object(store.client, "get_max_batch_size", return_value=4):
+            self.add(store, 11)
+
+        self.assertEqual(store.count_documents(), 11)
+
+    def test_failed_write_leaves_nothing_behind(self):
+        store = self.store()
+        collection = store.collection
+        real_upsert = collection.upsert
+        calls = []
+
+        def failing(**batch):
+            calls.append(batch)
+
+            if len(calls) == 3:
+                raise RuntimeError("disk full")
+
+            real_upsert(**batch)
+
+        with patch.object(
+            store.client, "get_max_batch_size", return_value=4
+        ), patch.object(collection, "upsert", side_effect=failing):
+            with self.assertRaisesRegex(RuntimeError, "disk full"):
+                self.add(store, 11)
+
+        self.assertEqual(store.count_documents(), 0)
+        self.assertFalse(store.document_exists("big"))
+
+    def test_question_with_very_many_parts_is_bounded(self):
+        pipeline = RAGPipeline.__new__(RAGPipeline)
+        question = " ".join(f"What is topic{n}?" for n in range(60))
+
+        with patch.object(
+            pipeline, "_search_passages",
+            side_effect=lambda query, count: [{
+                "text": query, "source": "a.pdf", "document_id": "a",
+                "page": 1, "similarity": 0.9
+            }]
+        ) as search:
+            passages = pipeline.retrieve(question)
+
+        self.assertEqual(search.call_count, MAX_SEARCHED_TOPICS + 1)
+        self.assertLessEqual(len(passages), MAX_SEARCHED_TOPICS)
+
+    def test_question_without_words_is_not_sent_to_the_model(self):
+        pipeline = RAGPipeline.__new__(RAGPipeline)
+
+        for question in ("???", "...", "!"):
+            with self.subTest(question):
+                with self.assertRaisesRegex(ValueError, "in words"):
+                    pipeline.answer(question)
+
+    def test_source_without_a_page_number(self):
+        import app
+
+        block = app.format_reference({
+            "citation_id": "C1", "excerpt": "Old notes", "similarity": 70.0,
+            "sources": [{"source": "old.pdf", "page": None}]
+        })
+
+        self.assertIn("<summary>[C1] old.pdf</summary>", block)
+        self.assertNotIn("None", block)
 
 
 class TestSetup(unittest.TestCase):
