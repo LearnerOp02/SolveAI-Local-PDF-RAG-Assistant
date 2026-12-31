@@ -86,6 +86,8 @@ Review indexed documents, inspect database information and safely delete selecte
 
 - Ask natural-language questions about indexed documents.
 - Retrieve relevant passages using vector similarity search and exact keyword search.
+- Ask across all documents, or pick one with **Search in** above the chat.
+- Include the text next to the best match, so a table split in two stays together.
 - Generate answers using a locally running Ollama language model.
 - Rewrite contextual questions when necessary.
 - Understand follow-up questions using conversation history.
@@ -275,6 +277,7 @@ SolveAI/
 │   ├── embeddings.py
 │   ├── evidence.py
 │   ├── keyword_search.py
+│   ├── model.py
 │   ├── overview.py
 │   ├── prompts.py
 │   ├── question_analysis.py
@@ -394,6 +397,7 @@ After `source .venv/bin/activate`, `python app.py` works in that terminal until 
 | `.venv uses Python ..., not 3.12` | Delete the `.venv` folder and run `./setup.sh`. |
 | `Port 7860 is busy` | SolveAI is probably already running. Open the address, or stop the other copy. |
 | `Ollama is not running` | Open the Ollama app, then ask again. |
+| `The model did not respond in time` | Restart the Ollama app. On a slow computer, raise `OLLAMA_TIMEOUT` in `.env`. |
 | `Model '...' is missing` | Run the `ollama pull` command shown. |
 | `permission denied: ./run.sh` | Run `chmod +x run.sh setup.sh test.sh`. |
 
@@ -410,6 +414,7 @@ SolveAI uses environment variables defined in `.env`.
 | `CONTEXT_WINDOW` | `8192` | Tokens available for the prompt and answer together |
 | `MAX_ANSWER_TOKENS` | `1024` | Upper limit for the length of an answer |
 | `KEEP_ALIVE` | `30m` | How long Ollama keeps the language model in memory |
+| `OLLAMA_TIMEOUT` | `120` | Seconds to wait for the model before showing a message |
 | `CHROMA_PATH` | `database/chroma_db` | Persistent database location |
 | `COLLECTION_NAME` | `solveai_documents` | ChromaDB collection |
 | `CHUNK_SIZE` | `800` | Maximum text chunk size |
@@ -456,7 +461,7 @@ GitHub Actions runs the same checks on every push to `main` and on every pull re
 
 ### Testing Status
 
-**219 passing tests.**
+**230 passing tests.**
 
 The suite includes tests covering:
 

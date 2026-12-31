@@ -3,19 +3,23 @@ import re
 from itertools import zip_longest
 from pathlib import Path
 
+import httpx
 import ollama
 
 from config import (
+    CHUNK_OVERLAP,
     CONTEXT_WINDOW,
     KEEP_ALIVE,
     MAX_ANSWER_TOKENS,
     MAX_QUESTION_LENGTH,
     MAX_SEARCHED_TOPICS,
+    NEIGHBOUR_PASSAGES,
     OLLAMA_MODEL,
+    OLLAMA_TIMEOUT,
     SIMILARITY_THRESHOLD,
     TOP_K
 )
-from src import claim_check
+from src import claim_check, model
 from src.document_loader import load_pdf
 from src.keyword_search import keyword_ranking
 from src.text_splitter import split_text
@@ -98,6 +102,12 @@ class RAGPipeline(QuestionAnalysis, EvidenceChecking):
 
             return f"Ollama error: {error}"
 
+        if isinstance(error, httpx.TimeoutException):
+            return (
+                "The model did not respond within "
+                f"{OLLAMA_TIMEOUT} seconds."
+            )
+
         if isinstance(error, (ConnectionError, OSError)):
             return (
                 "Could not connect to Ollama. "
@@ -129,11 +139,11 @@ class RAGPipeline(QuestionAnalysis, EvidenceChecking):
         }
 
         if on_text is None:
-            return ollama.chat(**request)
+            return model.chat(**request)
 
         text = ""
 
-        for chunk in ollama.chat(stream=True, **request):
+        for chunk in model.chat(stream=True, **request):
             piece = chunk["message"]["content"]
 
             if piece:
@@ -459,7 +469,7 @@ Standalone search question:
     # Document retrieval
     # --------------------------------------------------
 
-    def retrieve(self, question, top_k=TOP_K):
+    def retrieve(self, question, top_k=TOP_K, document_id=None):
         """
         Retrieve relevant chunks, apply similarity filtering
         and remove duplicate text while preserving sources.
@@ -492,9 +502,12 @@ Standalone search question:
             queries = topics + [question]
             limit = max(top_k + MULTI_PART_EXTRA_CHUNKS, len(topics))
 
+        # Restrict every search to one document when one is chosen.
+        scope = {"document_id": document_id} if document_id else {}
+
         try:
             rankings = [
-                self._search_passages(query, top_k * 3)
+                self._search_passages(query, top_k * 3, **scope)
                 for query in queries
             ]
 
@@ -512,7 +525,8 @@ Standalone search question:
         ]
 
         try:
-            exact = self._search_words(queries)
+            chunks = list(self.vector_store.all_chunks(**scope))
+            exact = self._search_words(queries, chunks)
 
         except Exception as error:
             raise RuntimeError(
@@ -546,14 +560,68 @@ Standalone search question:
             limit + len(exact), max(top_k + 2, MAX_SEARCHED_TOPICS)
         )
 
-        return drop_other_topics(
+        passages = drop_other_topics(
             question, list(unique_chunks.values())
         )[:limit]
 
-    def _search_words(self, queries):
+        self._add_surrounding_text(passages, chunks)
+
+        return passages
+
+    @staticmethod
+    def _join(first, second):
+        """Join two neighbouring chunks, dropping the text they share."""
+
+        longest = min(len(first), len(second), CHUNK_OVERLAP + 40)
+
+        for length in range(longest, 19, -1):
+            if first.endswith(second[:length]):
+                return first + second[length:]
+
+        return f"{first}\n{second}"
+
+    def _add_surrounding_text(self, passages, chunks):
+        """
+        Extend the best passages with the text before and after them on the
+        same page, where a table or list may continue.
+        """
+
+        def place(document_id, page, index):
+            return document_id, page, index
+
+        stored = {
+            place(
+                metadata.get("document_id"), metadata.get("page"),
+                metadata.get("chunk_index")
+            ): text
+            for text, metadata in chunks
+            if metadata.get("chunk_index") is not None
+        }
+        included = {" ".join(item["text"].split()) for item in passages}
+
+        for item in passages[:NEIGHBOUR_PASSAGES]:
+            index = item.get("chunk_index")
+
+            if index is None:
+                continue
+
+            for step in (-1, 1):
+                text = stored.get(place(
+                    item.get("document_id"), item.get("page"), index + step
+                ))
+
+                if not text or " ".join(text.split()) in included:
+                    continue
+
+                included.add(" ".join(text.split()))
+                item["text"] = (
+                    self._join(text, item["text"]) if step < 0
+                    else self._join(item["text"], text)
+                )
+
+    def _search_words(self, queries, chunks):
         """Return the best passages containing the words of any query."""
 
-        chunks = list(self.vector_store.all_chunks())
         texts = [text for text, _ in chunks]
         rankings = [
             keyword_ranking(query, texts, KEYWORD_PASSAGES)
@@ -583,12 +651,13 @@ Standalone search question:
 
         return passages
 
-    def _search_passages(self, query, candidate_k):
+    def _search_passages(self, query, candidate_k, document_id=None):
         """Return the sufficiently similar passages for one query."""
 
         results = self.vector_store.search(
             query_embedding=generate_query_embedding(query),
-            top_k=candidate_k
+            top_k=candidate_k,
+            **({"document_id": document_id} if document_id else {})
         )
 
         if not results or not results.get("documents"):
@@ -799,7 +868,7 @@ comments about the verification.
     # Answer generation
     # --------------------------------------------------
 
-    def _sample_documents(self):
+    def _sample_documents(self, document_id=None):
         """Return passages covering all documents, and their headings."""
 
         # Leave room for the instructions and the answer.
@@ -810,7 +879,9 @@ comments about the verification.
         ))
 
         try:
-            chunks = self.vector_store.all_chunks()
+            chunks = self.vector_store.all_chunks(
+                **({"document_id": document_id} if document_id else {})
+            )
 
         except Exception as error:
             raise RuntimeError(
@@ -915,7 +986,7 @@ comments about the verification.
 
     def answer(
         self, question, chat_history=None, top_k=TOP_K,
-        on_text=None, on_check=None
+        on_text=None, on_check=None, document_id=None
     ):
         """
         Generate an answer using retrieved PDF context
@@ -952,10 +1023,11 @@ comments about the verification.
         )
 
         overview = is_overview_question(question)
+        scope = {"document_id": document_id} if document_id else {}
 
         if overview:
             retrieval_query = question
-            retrieved_chunks = self._sample_documents()
+            retrieved_chunks = self._sample_documents(**scope)
 
         else:
             retrieval_query = self.rewrite_query(
@@ -965,7 +1037,8 @@ comments about the verification.
 
             retrieved_chunks = self.retrieve(
                 retrieval_query,
-                top_k=top_k
+                top_k=top_k,
+                **scope
             )
 
         if not retrieved_chunks:

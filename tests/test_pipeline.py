@@ -27,6 +27,8 @@ from src.rag_pipeline import RAGPipeline
 from src import claim_check
 from src.topics import drop_other_topics, find_heading, named_topics
 from src.keyword_search import keyword_ranking
+from src import model
+import ollama
 from src.overview import is_overview_question, sample_passages
 from src.embeddings import (
     generate_embeddings,
@@ -39,7 +41,9 @@ from config import (
     KEEP_ALIVE,
     MAX_ANSWER_TOKENS,
     MAX_QUESTION_LENGTH,
-    MAX_SEARCHED_TOPICS
+    MAX_SEARCHED_TOPICS,
+    NEIGHBOUR_PASSAGES,
+    OLLAMA_TIMEOUT
 )
 
 
@@ -262,7 +266,7 @@ class TestDocumentLoader(unittest.TestCase):
 
 class TestEmbeddings(unittest.TestCase):
 
-    @patch("src.embeddings.ollama.embed")
+    @patch("src.model.embed")
     def test_generate_embeddings(self, mock_embed):
         """Document embeddings should be generated successfully."""
 
@@ -280,7 +284,7 @@ class TestEmbeddings(unittest.TestCase):
         )
 
 
-    @patch("src.embeddings.ollama.embed")
+    @patch("src.model.embed")
     def test_generate_embeddings_in_batches(self, mock_embed):
         """More than 8 chunks should be processed in separate batches."""
 
@@ -345,7 +349,7 @@ class TestEmbeddings(unittest.TestCase):
         with self.assertRaises(ValueError):
             generate_embeddings(["   "])
 
-    @patch("src.embeddings.ollama.embed")
+    @patch("src.model.embed")
     def test_unexpected_embedding_count(self, mock_embed):
         """Incorrect embedding count should raise RuntimeError."""
 
@@ -359,7 +363,7 @@ class TestEmbeddings(unittest.TestCase):
         ):
             generate_embeddings(["Test document"])
 
-    @patch("src.embeddings.ollama.embed")
+    @patch("src.model.embed")
     def test_generate_query_embedding(self, mock_embed):
         """Query embeddings should be generated successfully."""
 
@@ -388,7 +392,7 @@ class TestEmbeddings(unittest.TestCase):
         with self.assertRaises(ValueError):
             generate_query_embedding("   ")
 
-    @patch("src.embeddings.ollama.embed")
+    @patch("src.model.embed")
     def test_ollama_connection_error(self, mock_embed):
         """Ollama connection failures should show a readable error."""
 
@@ -402,7 +406,7 @@ class TestEmbeddings(unittest.TestCase):
         ):
             generate_embeddings(["Test document"])
 
-    @patch("src.embeddings.ollama.embed")
+    @patch("src.model.embed")
     def test_missing_query_embedding(self, mock_embed):
         """Missing query embeddings should raise RuntimeError."""
 
@@ -674,7 +678,7 @@ class TestRAGPipeline(unittest.TestCase):
     # Answer verification
     # --------------------------------------------------
 
-    @patch("src.rag_pipeline.ollama.chat")
+    @patch("src.model.chat")
     def test_verification_returns_valid_answer(self, mock_chat):
         """A valid verification response should be returned."""
 
@@ -696,7 +700,7 @@ class TestRAGPipeline(unittest.TestCase):
         self.assertEqual(result, original_answer)
         mock_chat.assert_called_once()
 
-    @patch("src.rag_pipeline.ollama.chat")
+    @patch("src.model.chat")
     def test_verification_returns_corrected_answer(self, mock_chat):
         """A corrected verification response should be returned."""
 
@@ -718,7 +722,7 @@ class TestRAGPipeline(unittest.TestCase):
 
         self.assertEqual(result, corrected_answer)
 
-    @patch("src.rag_pipeline.ollama.chat")
+    @patch("src.model.chat")
     def test_verification_removes_prompt_tags(self, mock_chat):
         """Tags copied from the prompt must not reach the user."""
 
@@ -737,7 +741,7 @@ class TestRAGPipeline(unittest.TestCase):
 
         self.assertEqual(result, "Paging divides memory [C1].")
 
-    @patch("src.rag_pipeline.ollama.chat")
+    @patch("src.model.chat")
     def test_verification_empty_response_fallback(self, mock_chat):
         """An empty verification response should preserve the original."""
 
@@ -758,7 +762,7 @@ class TestRAGPipeline(unittest.TestCase):
 
         self.assertEqual(result, original_answer)
 
-    @patch("src.rag_pipeline.ollama.chat")
+    @patch("src.model.chat")
     def test_verification_exception_fallback(self, mock_chat):
         """An Ollama error should preserve the original answer."""
 
@@ -1024,7 +1028,7 @@ class TestRAGPipeline(unittest.TestCase):
         ]
 
         with patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "Explain process synchronization."
@@ -1057,7 +1061,7 @@ class TestRAGPipeline(unittest.TestCase):
             })
 
         with patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "Explain process synchronization."
@@ -1115,7 +1119,7 @@ class TestRAGPipeline(unittest.TestCase):
         ]
 
         with patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "Explain process synchronization."
@@ -1138,7 +1142,7 @@ class TestRAGPipeline(unittest.TestCase):
         ]
 
         with patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "Explain database indexing."
@@ -1164,7 +1168,7 @@ class TestRAGPipeline(unittest.TestCase):
         ]
 
         with patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "Explain process synchronization."
@@ -1188,7 +1192,7 @@ class TestRAGPipeline(unittest.TestCase):
         ]
 
         with patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "Explain process synchronization."
@@ -1210,7 +1214,7 @@ class TestRAGPipeline(unittest.TestCase):
         question = "Why is it important?"
 
         with patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             side_effect=ConnectionError("Ollama unavailable")
         ):
             result = self.pipeline.rewrite_query(
@@ -1227,7 +1231,7 @@ class TestRAGPipeline(unittest.TestCase):
 
         self.assertEqual(result, ("", [], []))
 
-    @patch("src.rag_pipeline.ollama.chat")
+    @patch("src.model.chat")
     def test_verification_prompt_includes_quality_evaluation(
         self,
         mock_chat
@@ -1271,7 +1275,7 @@ class TestRAGPipeline(unittest.TestCase):
             }
         ]
 
-        with patch("src.rag_pipeline.ollama.chat") as mock_chat:
+        with patch("src.model.chat") as mock_chat:
             result = self.pipeline.rewrite_query(question, history)
 
         self.assertEqual(result, question)
@@ -1300,7 +1304,7 @@ class TestRAGPipeline(unittest.TestCase):
         question = "Why is it important?"
 
         with patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={"message": {"content": ""}}
         ):
             result = self.pipeline.rewrite_query(
@@ -1754,7 +1758,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "Synchronization coordinates processes. [C1]"
@@ -1800,7 +1804,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "Synchronization coordinates processes. [C1]"
@@ -1843,7 +1847,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": (
@@ -1898,7 +1902,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "Synchronization coordinates processes. [C1]"
@@ -1956,7 +1960,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "Synchronization coordinates processes. [C1]"
@@ -2005,7 +2009,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "Synchronization coordinates processes. [C1]"
@@ -2056,7 +2060,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "Synchronization coordinates processes. [C1]"
@@ -2102,7 +2106,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "Synchronization coordinates processes. [C1]"
@@ -2151,7 +2155,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "1. Prepare the data. 2. Process it. [C1]"
@@ -2213,7 +2217,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "The system stores and retrieves documents. [C1]"
@@ -2275,7 +2279,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "The system processes uploaded documents. [C1]"
@@ -2337,7 +2341,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "The system processes uploaded documents. [C1]"
@@ -2410,7 +2414,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": (
@@ -2475,7 +2479,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": (
@@ -2542,7 +2546,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "The system processes uploaded documents. [C1]"
@@ -2604,7 +2608,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": "The system processes uploaded documents. [C1]"
@@ -2663,7 +2667,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": (
@@ -2724,7 +2728,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": (
@@ -2793,7 +2797,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": (
@@ -2862,7 +2866,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value={
                 "message": {
                     "content": (
@@ -2899,7 +2903,7 @@ class TestRAGPipeline(unittest.TestCase):
             system_prompt
         )
 
-    @patch("src.rag_pipeline.ollama.chat")
+    @patch("src.model.chat")
     def test_verification_rejects_invalid_citation_ids(self, mock_chat):
         """An invented citation should reject the verified answer."""
 
@@ -2946,7 +2950,7 @@ class TestRAGPipeline(unittest.TestCase):
             "retrieve",
             return_value=retrieved_chunks
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             side_effect=ConnectionError("Ollama unavailable")
         ):
             with self.assertRaisesRegex(
@@ -2985,7 +2989,7 @@ class TestResponseOptimization(unittest.TestCase):
         with patch.object(
             self.pipeline, "retrieve", return_value=passages
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             side_effect=[reply(text) for text in replies]
         ) as mock_chat:
             result = self.pipeline.answer(question, history)
@@ -3406,7 +3410,7 @@ class TestStreaming(unittest.TestCase):
             self.pipeline, "retrieve",
             return_value=[passage("Paging divides memory.")]
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             return_value=iter([reply(chunk) for chunk in chunks])
         ) as mock_chat:
             result = self.pipeline.answer(
@@ -3423,7 +3427,7 @@ class TestStreaming(unittest.TestCase):
         with patch(
             "src.rag_pipeline.generate_query_embedding"
         ) as mock_embed, patch(
-            "src.rag_pipeline.ollama.chat", return_value=reply("")
+            "src.model.chat", return_value=reply("")
         ) as mock_chat:
             self.pipeline.warm_up()
 
@@ -3452,7 +3456,7 @@ class TestStreaming(unittest.TestCase):
             self.pipeline, "retrieve",
             return_value=[passage("Seek time moves the disk arm.")]
         ), patch(
-            "src.rag_pipeline.ollama.chat",
+            "src.model.chat",
             side_effect=[
                 iter([reply("Quantum computers entangle photons [C1].")]),
                 reply("Seek time moves the disk arm [C1].")
@@ -3624,9 +3628,11 @@ class TestInterface(unittest.TestCase):
             with self.subTest(shown), patch.object(
                 app, "get_document_choices", return_value=choices
             ):
-                starters, notice = app.chat_empty_state()
+                starters, notice, scope = app.chat_empty_state()
                 self.assertEqual(starters["visible"], shown)
                 self.assertEqual(notice["visible"], not shown)
+                self.assertEqual(scope["visible"], shown)
+                self.assertEqual(scope["value"], "")
 
     def test_enter_sends_and_the_page_has_a_heading(self):
         import app
@@ -3828,6 +3834,172 @@ class TestKeywordSearch(unittest.TestCase):
         texts = [p["text"] for p in passages]
         self.assertEqual(len(texts), len(set(texts)))
         self.assertEqual(len(passages[0]["sources"]), 1)
+
+
+class TestStalledModel(unittest.TestCase):
+    """A model that stops responding must not leave the user waiting."""
+
+    def test_request_gives_up_with_a_clear_message(self):
+        with socket.socket() as silent:
+            silent.bind(("127.0.0.1", 0))
+            silent.listen()
+            client = ollama.Client(
+                host=f"127.0.0.1:{silent.getsockname()[1]}", timeout=0.3
+            )
+            pipeline = RAGPipeline.__new__(RAGPipeline)
+
+            with patch("src.model.chat", client.chat), patch.object(
+                pipeline, "retrieve",
+                return_value=[passage("Paging divides memory.")]
+            ):
+                for on_text in (None, lambda text: None):
+                    with self.subTest(streaming=on_text is not None):
+                        with self.assertRaisesRegex(
+                            RuntimeError, "did not respond within"
+                        ):
+                            pipeline.answer("What is paging?", on_text=on_text)
+
+    def test_the_real_client_has_a_limit(self):
+        self.assertEqual(model.client._client.timeout.read, OLLAMA_TIMEOUT)
+
+    def test_the_chat_explains_what_happened(self):
+        import app
+
+        message = app.get_user_error_message(RuntimeError(
+            "Answer generation failed: The model did not respond within "
+            "120 seconds."
+        ))
+
+        self.assertIn("did not respond in time", message)
+
+
+class TestVagueFollowUps(unittest.TestCase):
+
+    def test_questions_that_point_back_are_recognised(self):
+        for question in (
+            "Which one matters most?", "Is the second one faster?",
+            "Which of these is best?", "What about the other one?"
+        ):
+            with self.subTest(question):
+                self.assertTrue(
+                    RAGPipeline._needs_query_rewriting(question)
+                )
+
+    def test_a_full_question_is_left_alone(self):
+        self.assertFalse(
+            RAGPipeline._needs_query_rewriting("What is one time pad?")
+        )
+
+
+class TestSurroundingText(unittest.TestCase):
+    """Tables and lists split between two passages stay together."""
+
+    CHUNKS = [
+        (text, {"source": "a.pdf", "document_id": "d", "page": page,
+                "chunk_index": index})
+        for text, page, index in (
+            ("Criterion Weight Outcome 25 percent and also the shared words "
+             "here", 4, 0),
+            ("and also the shared words here Reality test 5 percent", 4, 1),
+            ("A different page altogether", 5, 0)
+        )
+    ]
+
+    def extend(self, index):
+        text, metadata = self.CHUNKS[index]
+        passages = [{"text": text, **metadata}]
+        RAGPipeline.__new__(RAGPipeline)._add_surrounding_text(
+            passages, self.CHUNKS
+        )
+        return passages[0]["text"]
+
+    def test_both_halves_are_given_without_repetition(self):
+        whole = (
+            "Criterion Weight Outcome 25 percent and also the shared words "
+            "here Reality test 5 percent"
+        )
+
+        self.assertEqual(self.extend(0), whole)
+        self.assertEqual(self.extend(1), whole)
+
+    def test_other_pages_are_not_added(self):
+        self.assertEqual(self.extend(2), "A different page altogether")
+
+    def test_only_the_best_passages_are_extended(self):
+        passages = [
+            {"text": "x", "document_id": "d", "page": 9, "chunk_index": 0}
+        ] * NEIGHBOUR_PASSAGES + [
+            {"text": self.CHUNKS[0][0], **self.CHUNKS[0][1]}
+        ]
+        RAGPipeline.__new__(RAGPipeline)._add_surrounding_text(
+            passages, self.CHUNKS
+        )
+
+        self.assertEqual(passages[-1]["text"], self.CHUNKS[0][0])
+
+
+class TestDocumentChoice(unittest.TestCase):
+    """Answering from one chosen document."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+
+        with patch("src.vector_store.CHROMA_PATH", folder.name):
+            self.pipeline = RAGPipeline.__new__(RAGPipeline)
+            self.pipeline.vector_store = VectorStore()
+
+        self.pipeline.vector_store.add_documents(
+            ["Paging divides memory.", "Zebra crossings have stripes.",
+             "Old notes about paging."],
+            [[1.0, 0.0], [1.0, 0.1], [1.0, 0.2]],
+            [
+                {"source": "os.pdf", "document_id": "os", "page": 1},
+                {"source": "road.pdf", "document_id": "road", "page": 1},
+                {"source": "old.pdf", "page": 1}
+            ],
+            ["1", "2", "3"]
+        )
+
+    def retrieve(self, document_id):
+        with patch(
+            "src.rag_pipeline.generate_query_embedding",
+            return_value=[1.0, 0.0]
+        ):
+            return {
+                passage["source"]
+                for passage in self.pipeline.retrieve(
+                    "What is paging?", document_id=document_id
+                )
+            }
+
+    def test_only_the_chosen_document_is_searched(self):
+        self.assertEqual(len(self.retrieve(None)), 3)
+        self.assertEqual(self.retrieve("road"), {"road.pdf"})
+        self.assertEqual(self.retrieve("legacy:old.pdf"), {"old.pdf"})
+
+    def test_summaries_respect_the_choice(self):
+        store = self.pipeline.vector_store
+
+        self.assertEqual(len(store.all_chunks("os")), 1)
+        self.assertEqual(len(store.all_chunks()), 3)
+
+    def test_the_choice_reaches_the_pipeline(self):
+        import app
+
+        with patch.object(app.rag, "answer", return_value={
+            "answer": "Yes.", "citations": []
+        }) as answer:
+            list(app.chat_stream("What is paging?", [], "os"))
+
+        self.assertEqual(answer.call_args.kwargs["document_id"], "os")
+
+        with patch.object(app.rag, "answer", return_value={
+            "answer": "Yes.", "citations": []
+        }) as answer:
+            list(app.chat_stream("What is paging?", [], ""))
+
+        self.assertNotIn("document_id", answer.call_args.kwargs)
 
 
 class TestSetup(unittest.TestCase):
@@ -4113,7 +4285,7 @@ class TestOverview(unittest.TestCase):
 
     def summarize(self, replies, **options):
         with patch.object(self.pipeline, "retrieve") as mock_retrieve, patch(
-            "src.rag_pipeline.ollama.chat", side_effect=replies
+            "src.model.chat", side_effect=replies
         ) as mock_chat:
             result = self.pipeline.answer(
                 "Summarize the key points.", **options

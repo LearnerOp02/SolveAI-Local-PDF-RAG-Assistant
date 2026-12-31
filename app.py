@@ -54,6 +54,12 @@ def get_user_error_message(error):
             "Please start Ollama and try again."
         )
 
+    if "did not respond within" in lower_message:
+        return (
+            "The model did not respond in time. Check that Ollama is "
+            "working, then try again."
+        )
+
     if "model" in lower_message and "not found" in lower_message:
         return message
 
@@ -485,7 +491,9 @@ def format_reply(result):
     )
 
 
-def chat_with_documents(question, chat_history, on_text=None, on_check=None):
+def chat_with_documents(
+    question, chat_history, on_text=None, on_check=None, document_id=None
+):
     """Handle questions, conversation history and citations."""
 
     history = list(chat_history or [])
@@ -501,7 +509,8 @@ def chat_with_documents(question, chat_history, on_text=None, on_check=None):
             question,
             chat_history=history,
             on_text=on_text,
-            on_check=on_check
+            on_check=on_check,
+            **({"document_id": document_id} if document_id else {})
         )
 
         answer = format_reply(result)
@@ -541,7 +550,7 @@ def chat_with_documents(question, chat_history, on_text=None, on_check=None):
         return question, display_history, history
 
 
-def chat_stream(question, chat_history):
+def chat_stream(question, chat_history, document_id=None):
     """
     Show the question at once and the answer while it is being written.
 
@@ -571,7 +580,8 @@ def chat_stream(question, chat_history):
                 question,
                 history,
                 on_text=lambda text: events.put(("text", text)),
-                on_check=lambda: events.put(("check", None))
+                on_check=lambda: events.put(("check", None)),
+                document_id=document_id
             )))
         except BaseException as error:
             events.put(("failed", error))
@@ -752,12 +762,23 @@ STARTERS = [
 ]
 
 
+def search_choices():
+    """The choices for where a question should be answered from."""
+
+    return [("All documents", "")] + get_document_choices()
+
+
 def chat_empty_state():
     """Offer starter questions only when there is something to ask about."""
 
     indexed = bool(get_document_choices())
 
-    return gr.update(visible=indexed), gr.update(visible=not indexed)
+    return (
+        gr.update(visible=indexed),
+        gr.update(visible=not indexed),
+        # A chosen document may just have been deleted.
+        gr.update(choices=search_choices(), value="", visible=indexed)
+    )
 
 
 def title(heading, text):
@@ -1043,6 +1064,13 @@ with gr.Blocks(
                     placeholder="### What would you like to know?\n"
                                 "Upload a PDF first, then ask below or pick a starter.",
                 )
+                scope = gr.Dropdown(
+                    label="Search in",
+                    choices=search_choices(),
+                    value="",
+                    interactive=True,
+                    elem_id="scope",
+                )
                 no_documents = gr.Markdown(
                     "No documents yet. Add a PDF on the Upload tab to "
                     "start asking questions.",
@@ -1119,13 +1147,13 @@ with gr.Blocks(
 
     # Lock chat controls so a question can't be sent twice or cleared mid-answer.
     # .then() runs even after an error, so controls are always unlocked.
-    chat_controls = [question, send, clear, *starters]
+    chat_controls = [question, send, clear, scope, *starters]
     for trigger in (send.click, question.submit):
         trigger(
             lock(len(chat_controls)), outputs=chat_controls, queue=False,
         ).then(
             chat_stream,
-            inputs=[question, history],
+            inputs=[question, history, scope],
             outputs=[question, chatbot, history],
             # The chat itself shows what is happening.
             show_progress="hidden",
@@ -1148,7 +1176,7 @@ with gr.Blocks(
         outputs=[upload_status, upload_list, manage_list,
                  manage_status, dropdown],
     ).then(get_database_status, outputs=home_status
-    ).then(chat_empty_state, outputs=[starter_row, no_documents]
+    ).then(chat_empty_state, outputs=[starter_row, no_documents, scope]
     ).then(remaining_files, inputs=files, outputs=files
     ).then(has_files, inputs=files, outputs=process)
 
@@ -1156,7 +1184,7 @@ with gr.Blocks(
         refresh_documents,
         outputs=[manage_list, manage_status, dropdown],
     ).then(get_database_status, outputs=home_status
-    ).then(chat_empty_state, outputs=[starter_row, no_documents])
+    ).then(chat_empty_state, outputs=[starter_row, no_documents, scope])
 
     delete.click(ask_delete, inputs=dropdown,
                  outputs=[confirm_row, delete_result])
@@ -1171,7 +1199,7 @@ with gr.Blocks(
                  dropdown, upload_status, upload_list],
     ).then(get_database_status, outputs=home_status
     ).then(unlock(5), outputs=delete_controls
-    ).then(chat_empty_state, outputs=[starter_row, no_documents]
+    ).then(chat_empty_state, outputs=[starter_row, no_documents, scope]
     ).then(lambda: gr.update(visible=False), outputs=confirm_row)
 
     demo.load(
@@ -1179,7 +1207,7 @@ with gr.Blocks(
         outputs=[upload_status, upload_list, manage_list,
                  manage_status, dropdown],
     ).then(get_database_status, outputs=home_status
-    ).then(chat_empty_state, outputs=[starter_row, no_documents])
+    ).then(chat_empty_state, outputs=[starter_row, no_documents, scope])
 
 
 # Settings of the page that Gradio takes when the server starts.

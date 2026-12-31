@@ -70,6 +70,9 @@ class QuestionAnalysis:
         return bool(re.search(
             r"\b(?:it|its|they|them|their|these|those|he|she|his|her|"
             r"former|latter|"
+            # "Which one matters most?", "Is the second one faster?"
+            r"(?:which|that|first|second|third|last|other|same|next|"
+            r"previous)\s+ones?|which\s+of\s+(?:these|those|them)|"
             r"this(?!\s+(?:document|pdf|file|chapter|book|paper))|"
             # Not the relative pronoun of "an algorithm that sorts".
             r"(?:^|(?:about|of|is|was|does|did|do|with|in|for|to|by|from|"

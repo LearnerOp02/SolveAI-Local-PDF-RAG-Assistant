@@ -1,7 +1,9 @@
 
+import httpx
 import ollama
 
-from config import EMBEDDING_MODEL
+from config import EMBEDDING_MODEL, OLLAMA_TIMEOUT
+from src import model
 
 
 # Number of document chunks sent to Ollama per request.
@@ -21,6 +23,11 @@ def _handle_ollama_error(error):
             )
 
         return f"Ollama returned an error: {message}"
+
+    if isinstance(error, httpx.TimeoutException):
+        return (
+            f"The model did not respond within {OLLAMA_TIMEOUT} seconds."
+        )
 
     if isinstance(error, (ConnectionError, OSError)):
         return (
@@ -66,7 +73,7 @@ def generate_embeddings(texts):
                 start:start + EMBEDDING_BATCH_SIZE
             ]
 
-            response = ollama.embed(
+            response = model.embed(
                 model=EMBEDDING_MODEL,
                 input=batch
             )
@@ -102,7 +109,7 @@ def generate_query_embedding(query):
         raise ValueError("Query must be a non-empty string.")
 
     try:
-        response = ollama.embed(
+        response = model.embed(
             model=EMBEDDING_MODEL,
             input=f"search_query: {query.strip()}"
         )

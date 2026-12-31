@@ -86,6 +86,12 @@ MAX_ANSWER_TOKENS = get_integer(
     1024
 )
 
+# Seconds to wait for the model before giving up with a message.
+OLLAMA_TIMEOUT = get_integer(
+    "OLLAMA_TIMEOUT",
+    120
+)
+
 # How long Ollama keeps the model in memory after a question.
 KEEP_ALIVE = get_string(
     "KEEP_ALIVE",
@@ -144,6 +150,11 @@ SIMILARITY_THRESHOLD = get_float(
 # A question with more parts than this is still answered, but only this
 # many are searched separately, so that the passages fit the prompt.
 MAX_SEARCHED_TOPICS = 8
+
+# The text before and after this many of the best passages is included, so
+# that tables and lists split between two passages stay together. More of
+# them makes answers longer and slower without fixing more questions.
+NEIGHBOUR_PASSAGES = 1
 
 
 # ============================================================
@@ -210,6 +221,11 @@ if TOP_K <= 0:
         "TOP_K must be greater than zero."
     )
 
+if OLLAMA_TIMEOUT <= 0:
+    raise ValueError(
+        "OLLAMA_TIMEOUT must be greater than zero."
+    )
+
 if not 0 < MAX_ANSWER_TOKENS < CONTEXT_WINDOW:
     raise ValueError(
         "MAX_ANSWER_TOKENS must be greater than zero "
@@ -218,10 +234,11 @@ if not 0 < MAX_ANSWER_TOKENS < CONTEXT_WINDOW:
 
 # Ollama silently cuts prompts that do not fit. Estimate three characters
 # per token, 1500 tokens of instructions and the most passages a question
-# with several parts can bring.
+# with several parts can bring, plus the text around the best ones.
 if (
-    (CHUNK_SIZE * max(TOP_K + 2, MAX_SEARCHED_TOPICS)
-     + MAX_QUESTION_LENGTH) / 3
+    (CHUNK_SIZE * (
+        max(TOP_K + 2, MAX_SEARCHED_TOPICS) + 2 * NEIGHBOUR_PASSAGES
+    ) + MAX_QUESTION_LENGTH) / 3
     + 1500
     + MAX_ANSWER_TOKENS
     > CONTEXT_WINDOW

@@ -60,7 +60,20 @@ class VectorStore:
 
         print(f"Successfully stored {len(chunks)} chunks.")
 
-    def search(self, query_embedding, top_k=4):
+    @staticmethod
+    def _only(document_id):
+        """Return a filter for one document, or nothing for all of them."""
+
+        if not document_id:
+            return {}
+
+        # Documents indexed by early versions are known by their name.
+        if document_id.startswith("legacy:"):
+            return {"where": {"source": document_id[len("legacy:"):]}}
+
+        return {"where": {"document_id": document_id}}
+
+    def search(self, query_embedding, top_k=4, document_id=None):
         """Find the most relevant document chunks."""
 
         if not query_embedding:
@@ -74,14 +87,16 @@ class VectorStore:
         return self.collection.query(
             query_embeddings=[query_embedding],
             n_results=min(top_k, total_chunks),
-            include=["documents", "metadatas", "distances"]
+            include=["documents", "metadatas", "distances"],
+            **self._only(document_id)
         )
 
-    def all_chunks(self):
-        """Return every stored chunk as (text, metadata) pairs."""
+    def all_chunks(self, document_id=None):
+        """Return stored chunks as (text, metadata) pairs."""
 
         results = self.collection.get(
-            include=["documents", "metadatas"]
+            include=["documents", "metadatas"],
+            **self._only(document_id)
         )
 
         return [

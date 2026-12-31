@@ -189,12 +189,12 @@ def main():
 
 
 def run(args):
-    import ollama
     import app
+    from src import model
 
     calls = []
     results = []
-    original_chat = ollama.chat
+    original_chat = model.chat
     original_answer = app.rag.answer
 
     def recorded_chat(*positional, **options):
@@ -207,7 +207,7 @@ def run(args):
         results.append(original_answer(*positional, **options))
         return results[-1]
 
-    ollama.chat = recorded_chat
+    model.chat = recorded_chat
     app.rag.answer = recorded_answer
 
     # Load both models so the first case does not pay for it.
