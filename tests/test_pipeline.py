@@ -26,6 +26,7 @@ from src.vector_store import VectorStore
 from src.rag_pipeline import RAGPipeline
 from src import claim_check
 from src.topics import drop_other_topics, find_heading, named_topics
+from src.keyword_search import keyword_ranking
 from src.overview import is_overview_question, sample_passages
 from src.embeddings import (
     generate_embeddings,
@@ -3703,6 +3704,7 @@ class TestLimits(unittest.TestCase):
 
     def test_question_with_very_many_parts_is_bounded(self):
         pipeline = RAGPipeline.__new__(RAGPipeline)
+        pipeline.vector_store = MagicMock()
         question = " ".join(f"What is topic{n}?" for n in range(60))
 
         with patch.object(
@@ -3735,6 +3737,97 @@ class TestLimits(unittest.TestCase):
 
         self.assertIn("<summary>[C1] old.pdf</summary>", block)
         self.assertNotIn("None", block)
+
+
+class TestKeywordSearch(unittest.TestCase):
+    """Passages found by their exact words, such as rows of a table."""
+
+    PAGES = [
+        "Course Name Teaching Hours Credits Assigned TH PR Total\n"
+        "2413CEC4T2 Data Structures Essentials 3 -- 3",
+        "Advanced data and structures of management, with many structures.",
+        "A list of reference books about machine learning and machine "
+        "learning algorithms for machine learning courses.",
+        "Credits Assigned: 2413CEC6T1 Machine Learning 3 -- 3",
+        "Paging divides memory into frames."
+    ]
+
+    def rank(self, question):
+        return keyword_ranking(question, self.PAGES, 3)
+
+    def test_table_row_is_found_first(self):
+        self.assertEqual(self.rank("How many credits is Data Structures?")[0], 0)
+
+    def test_all_the_words_beat_one_word_repeated(self):
+        self.assertEqual(
+            self.rank("How many credits is Machine Learning?")[0], 3
+        )
+
+    def test_a_code_is_enough_by_itself(self):
+        self.assertEqual(self.rank("Which subject is 2413CEC4T2?"), [0])
+
+    def test_questions_about_something_else_match_nothing(self):
+        for question in (
+            "What is the capital of France?",
+            "How many credits is Quantum Gravity?",
+            "What is paging?",
+            "???"
+        ):
+            with self.subTest(question):
+                self.assertEqual(self.rank(question), [])
+
+    def test_no_documents(self):
+        self.assertEqual(keyword_ranking("data structures", [], 3), [])
+
+    def retrieve(self, question, semantic):
+        pipeline = RAGPipeline.__new__(RAGPipeline)
+        pipeline.vector_store = MagicMock()
+        pipeline.vector_store.all_chunks.return_value = [
+            (text, {"source": "s.pdf", "document_id": "d", "page": number})
+            for number, text in enumerate(self.PAGES, start=1)
+        ]
+
+        with patch.object(
+            pipeline, "_search_passages", return_value=semantic
+        ):
+            return pipeline.retrieve(question)
+
+    def found_by_meaning(self, count):
+        return [
+            {
+                "text": f"Related passage {number}", "source": "s.pdf",
+                "document_id": "d", "page": 50 + number, "similarity": 0.8
+            }
+            for number in range(count)
+        ]
+
+    def test_exact_matches_are_added_without_losing_the_others(self):
+        passages = self.retrieve(
+            "How many credits is Data Structures?", self.found_by_meaning(4)
+        )
+
+        self.assertEqual(passages[0]["sources"][0]["page"], 1)
+        self.assertIsNone(passages[0]["similarity"])
+        self.assertEqual(
+            [p["text"] for p in passages if p["similarity"]],
+            [f"Related passage {number}" for number in range(4)]
+        )
+        self.assertLessEqual(len(passages), MAX_SEARCHED_TOPICS)
+
+    def test_exact_match_is_used_when_meaning_finds_nothing(self):
+        passages = self.retrieve("Which subject is 2413CEC4T2?", [])
+
+        self.assertEqual(len(passages), 1)
+
+    def test_a_passage_found_both_ways_appears_once(self):
+        same = self.found_by_meaning(1)
+        same[0].update(text=self.PAGES[0], page=1)
+
+        passages = self.retrieve("How many credits is Data Structures?", same)
+
+        texts = [p["text"] for p in passages]
+        self.assertEqual(len(texts), len(set(texts)))
+        self.assertEqual(len(passages[0]["sources"]), 1)
 
 
 class TestSetup(unittest.TestCase):

@@ -85,7 +85,7 @@ Review indexed documents, inspect database information and safely delete selecte
 ### 2. Advanced AI-Powered Question Answering
 
 - Ask natural-language questions about indexed documents.
-- Retrieve relevant passages using vector similarity search.
+- Retrieve relevant passages using vector similarity search and exact keyword search.
 - Generate answers using a locally running Ollama language model.
 - Rewrite contextual questions when necessary.
 - Understand follow-up questions using conversation history.
@@ -274,6 +274,7 @@ SolveAI/
 │   ├── document_loader.py
 │   ├── embeddings.py
 │   ├── evidence.py
+│   ├── keyword_search.py
 │   ├── overview.py
 │   ├── prompts.py
 │   ├── question_analysis.py
@@ -433,7 +434,7 @@ Configuration values are validated during application initialization.
 6. The user submits a natural-language question.
 7. SolveAI evaluates whether the question needs contextual rewriting.
 8. Query embeddings are generated; unrelated parts of a question are searched separately.
-9. ChromaDB retrieves relevant candidate passages.
+9. ChromaDB retrieves relevant candidate passages, and a keyword search adds passages that contain the words of the question, such as rows of a table or course codes.
 10. Similarity filtering, relative to the best match, and deduplication optimize the retrieved results.
 11. Relevant passages and the resolved question are provided to the language model.
 12. Ollama generates an evidence-based response.
@@ -455,7 +456,7 @@ GitHub Actions runs the same checks on every push to `main` and on every pull re
 
 ### Testing Status
 
-**207 passing tests.**
+**219 passing tests.**
 
 The suite includes tests covering:
 
@@ -515,6 +516,7 @@ Open a pull request on GitHub, merge it once the tests pass, then delete the bra
 - Duplicate detection uses document content rather than filenames.
 - Chat history is maintained within the current Gradio session and is not permanently stored.
 - Similarity scores represent retrieval similarity, not factual confidence.
+- Tables in PDFs are read as plain text, so the model can misread which column a number belongs to. Check figures from tables against the source page.
 - In a question with more than eight separate topics, only the first eight are searched individually.
 - Summaries have one bullet for each stretch of a document, written from samples, so small details can be left out.
 - Evidence verification reduces unsupported answers but cannot guarantee that every generated statement is correct.

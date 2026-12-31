@@ -17,6 +17,7 @@ from config import (
 )
 from src import claim_check
 from src.document_loader import load_pdf
+from src.keyword_search import keyword_ranking
 from src.text_splitter import split_text
 from src.overview import (
     EXCERPT_LENGTH,
@@ -50,6 +51,10 @@ MULTI_PART_EXTRA_CHUNKS = 2
 
 # Most passages sampled for a question about the documents as a whole.
 OVERVIEW_PASSAGES = 14
+
+# Passages added because they contain the words of the question, which
+# search by meaning can miss, as with rows of a table.
+KEYWORD_PASSAGES = 3
 
 # An overview has one bullet for each pair of sampled passages, so that no
 # part of a document is squeezed into a sentence about something else.
@@ -506,9 +511,17 @@ Standalone search question:
             if item is not None
         ]
 
+        try:
+            exact = self._search_words(queries)
+
+        except Exception as error:
+            raise RuntimeError(
+                f"Document retrieval failed: {error}"
+            ) from error
+
         unique_chunks = {}
 
-        for item in merged:
+        for item in exact + merged:
             normalized_text = " ".join(item["text"].split())
 
             new_source = {
@@ -527,9 +540,48 @@ Standalone search question:
             if new_source not in existing["sources"]:
                 existing["sources"].append(new_source)
 
+        # Exact matches are added to the passages found by meaning, within
+        # what fits in the prompt.
+        limit = min(
+            limit + len(exact), max(top_k + 2, MAX_SEARCHED_TOPICS)
+        )
+
         return drop_other_topics(
             question, list(unique_chunks.values())
         )[:limit]
+
+    def _search_words(self, queries):
+        """Return the best passages containing the words of any query."""
+
+        chunks = list(self.vector_store.all_chunks())
+        texts = [text for text, _ in chunks]
+        rankings = [
+            keyword_ranking(query, texts, KEYWORD_PASSAGES)
+            for query in queries
+        ]
+        positions = dict.fromkeys(
+            position
+            for rank in zip_longest(*rankings)
+            for position in rank
+            if position is not None
+        )
+
+        passages = []
+
+        for position in list(positions)[:KEYWORD_PASSAGES]:
+            text, metadata = chunks[position]
+            passages.append({
+                "text": text,
+                "source": metadata["source"],
+                "document_id": metadata.get("document_id"),
+                "page": metadata.get("page"),
+                "chunk_index": metadata.get("chunk_index"),
+                # Not found by meaning, so there is no similarity to show.
+                "distance": None,
+                "similarity": None
+            })
+
+        return passages
 
     def _search_passages(self, query, candidate_k):
         """Return the sufficiently similar passages for one query."""
